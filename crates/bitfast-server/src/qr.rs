@@ -69,11 +69,14 @@ mod tests {
     }
 
     #[test]
-    fn svg_contains_a_qr_path() {
+    fn svg_is_a_self_contained_element() {
         let svg = qr_svg(&pairing_url("10.0.0.5", 47823, "TESTCODE1234")).unwrap();
-        assert!(svg.starts_with("<svg"));
-        assert!(svg.contains("path"));
-        assert!(svg.contains("240"));
+        // The UI injects this string into the DOM, so it must start with the
+        // element itself - no XML prolog, no wrapper.
+        assert!(svg.starts_with("<svg"), "unexpected prefix: {}", &svg[..40]);
+        assert!(svg.contains("viewBox"), "the SVG must scale with its box");
+        assert!(svg.contains("path"), "the QR modules are drawn as a path");
+        assert!(svg.ends_with("</svg>"));
     }
 
     #[test]
