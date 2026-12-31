@@ -146,7 +146,7 @@ async fn assert_can_pair(host: &Host, device_key: &str) -> String {
         r#"{{"code":"{}","device_key":"{}","device_name":"Test Phone","platform":"test"}}"#,
         host.code(), device_key
     );
-    let (status, headers, body) =
+    let (status, _headers, body) =
         call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{}", String::from_utf8_lossy(&body));
 
@@ -843,7 +843,7 @@ async fn a_zero_byte_upload_downloads_as_an_empty_file() {
 
     // Share the received file so the phone side can fetch it.
     let shared = host.state.add_shared_file(&path).unwrap();
-    let uri = format!("/api/v1/files/{}", shared.id);
+    let uri = format!("/api/v1/files/{}", shared.file.id);
 
     let (status, headers, body) = call(&host.state, authed("GET", &uri, &cookie)).await;
     assert_eq!(status, StatusCode::OK);
