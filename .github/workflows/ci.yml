@@ -30,16 +30,33 @@ jobs:
         with:
           workspaces: "."
 
-      # The Actions log host is not reachable from every environment, but
-      # annotations are served by the API, so failures are replayed there.
+      # Annotations are capped at a few KB each, so a long log is split across
+      # several of them: the run log itself is not always readable.
       - name: Check formatting (whole workspace)
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e
+          cargo fmt --all -- --check > "$RUNNER_TEMP/fmt.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            rm -f "$RUNNER_TEMP"/fmtpart.*
+            split -b 3400 "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/fmtpart."
+            i=0
+            for part in "$RUNNER_TEMP"/fmtpart.*; do
+              i=$((i + 1))
+              [ "$i" -le 9 ] || break
+              echo "::warning::fmt$i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            done
+          fi
+          exit "$status"
+
+      - name: Clippy (core + server only)
         shell: bash
         run: |
           set -o pipefail
-          cargo fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt.log"
-
-      - name: Clippy (core + server only)
-        run: cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+          cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings \
+            2>&1 | tee "$RUNNER_TEMP/clippy.log"
 
       # bitfast-server embeds crates/bitfast-server/mobile-web with include_dir!.
       # That bundle is committed, so this job needs no Node step; job `frontend`
@@ -54,10 +71,16 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for log in "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/rust.log"; do
+          for log in "$RUNNER_TEMP"/clippy.log "$RUNNER_TEMP"/rust.log; do
             [ -f "$log" ] || continue
-            joined=$(head -c 55000 "$log" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-            [ -n "$joined" ] && echo "::warning::$log: $joined"
+            rm -f "$RUNNER_TEMP"/lgpart.*
+            split -b 3400 "$log" "$RUNNER_TEMP/lgpart."
+            i=0
+            for part in "$RUNNER_TEMP"/lgpart.*; do
+              i=$((i + 1))
+              [ "$i" -le 9 ] || break
+              echo "::warning::$log part $i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            done
           done
           exit 0
 
