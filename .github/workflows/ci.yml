@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo fmt --all -- --check --diff 2>&1 | tee "$RUNNER_TEMP/fmt.log"
+          cargo fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt.log"
 
       - name: Clippy (core + server only)
         run: cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
@@ -57,9 +57,11 @@ jobs:
           for log in "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/rust.log"; do
             [ -f "$log" ] || continue
             echo "--- $log"
-            head -70 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
-              echo "::warning::${line}"
-            done
+            { grep -nE '^(error|warning: unused|warning: unreachable|  --> |Diff in|failures:)|\.rs:[0-9]+:[0-9]+' "$log" | head -45
+              echo '--- tail'
+              tail -20 "$log"; } \
+              | sed 's/%/%25/g; s/\r//g' \
+              | while IFS= read -r line; do echo "::warning::${line}"; done
           done
           exit 0
 
@@ -157,9 +159,11 @@ jobs:
         run: |
           log="$RUNNER_TEMP/desktop.log"
           [ -f "$log" ] || exit 0
-          head -70 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
-            echo "::warning::${line}"
-          done
+          { grep -nE '^(error|warning: unused|  --> |thread |failures:)|cannot find|unresolved|failed to run custom build' "$log" | head -45
+            echo '--- tail'
+            tail -20 "$log"; } \
+            | sed 's/%/%25/g; s/\r//g' \
+            | while IFS= read -r line; do echo "::warning::${line}"; done
           exit 0
 
       - name: cargo test (desktop crate)
