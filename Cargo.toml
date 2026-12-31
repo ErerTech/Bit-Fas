@@ -22,6 +22,7 @@ bitfast-server = { path = "crates/bitfast-server" }
 # Async runtime / networking
 tokio = { version = "1.38", features = [
   "fs",
+  "io-std",
   "io-util",
   "macros",
   "net",

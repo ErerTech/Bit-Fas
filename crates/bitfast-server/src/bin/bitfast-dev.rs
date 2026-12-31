@@ -137,7 +137,7 @@ async fn run() -> Result<(), String> {
                      A phone will not be able to connect."
                 );
             }
-            best
+            IpAddr::V4(best)
         }
     };
 
