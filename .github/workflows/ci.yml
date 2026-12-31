@@ -147,21 +147,28 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo check -p bit-fast --all-targets 2>&1 | tee "$RUNNER_TEMP/desktop.log"
+          cargo check -p bit-fast --all-targets 2>&1 | tee "$RUNNER_TEMP/check.log"
+
+      - name: cargo test (desktop crate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bit-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Headless host binary builds
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build -p bitfast-server --bin bitfast-dev 2>&1 | tee "$RUNNER_TEMP/dev.log"
 
       - name: Failure details
         if: failure()
         shell: bash
         run: |
-          log="$RUNNER_TEMP/desktop.log"
-          [ -f "$log" ] || exit 0
-          joined=$(grep -vE '^ *(Compiling|Checking|Adding|Locking|Downloading|Downloaded|Updating|Building)' "$log" \
-            | tail -80 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-          [ -n "$joined" ] && echo "::warning::cargo: $joined"
+          for log in "$RUNNER_TEMP"/check.log "$RUNNER_TEMP"/test.log "$RUNNER_TEMP"/dev.log; do
+            [ -f "$log" ] || continue
+            joined=$(grep -vE '^ *(Compiling|Checking|Adding|Locking|Downloading|Downloaded|Updating|Building)' "$log" \
+              | tail -80 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            [ -n "$joined" ] && echo "::warning::$log: $joined"
+          done
           exit 0
-
-      - name: cargo test (desktop crate)
-        run: cargo test -p bit-fast
-
-      - name: Headless host binary builds
-        run: cargo build -p bitfast-server --bin bitfast-dev

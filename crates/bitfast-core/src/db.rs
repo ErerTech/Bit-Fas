@@ -471,7 +471,7 @@ mod tests {
         {
             let db = Db::open(&path).unwrap();
             db.insert_upload(&sample_row("up_1", "in_progress"))
-            .unwrap();
+                .unwrap();
         }
         let db = Db::open(&path).unwrap();
         db.mark_interrupted().unwrap();

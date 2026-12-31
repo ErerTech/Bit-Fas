@@ -183,9 +183,18 @@ mod tests {
 
     #[test]
     fn unsatisfiable_ranges() {
-        assert_eq!(parse_range_header("bytes=1000-", 1000), RangeSpec::Unsatisfiable);
-        assert_eq!(parse_range_header("bytes=5000-6000", 1000), RangeSpec::Unsatisfiable);
-        assert_eq!(parse_range_header("bytes=-0", 1000), RangeSpec::Unsatisfiable);
+        assert_eq!(
+            parse_range_header("bytes=1000-", 1000),
+            RangeSpec::Unsatisfiable
+        );
+        assert_eq!(
+            parse_range_header("bytes=5000-6000", 1000),
+            RangeSpec::Unsatisfiable
+        );
+        assert_eq!(
+            parse_range_header("bytes=-0", 1000),
+            RangeSpec::Unsatisfiable
+        );
         // An empty file has no satisfiable range at all.
         assert_eq!(parse_range_header("bytes=0-", 0), RangeSpec::Unsatisfiable);
         assert_eq!(parse_range_header("bytes=-10", 0), RangeSpec::Unsatisfiable);
@@ -193,7 +202,10 @@ mod tests {
 
     #[test]
     fn invalid_ranges_are_ignored_not_fatal() {
-        assert_eq!(parse_range_header("bytes=abc-def", 1000), RangeSpec::Invalid);
+        assert_eq!(
+            parse_range_header("bytes=abc-def", 1000),
+            RangeSpec::Invalid
+        );
         assert_eq!(parse_range_header("items=0-10", 1000), RangeSpec::Invalid);
         assert_eq!(parse_range_header("bytes=5-1", 1000), RangeSpec::Invalid);
         assert_eq!(parse_range_header("bytes=", 1000), RangeSpec::Invalid);
@@ -219,10 +231,7 @@ mod tests {
     fn suffix_longer_than_file_returns_everything() {
         assert_eq!(
             parse_range_header("bytes=-5000", 1000),
-            RangeSpec::Single(ByteRange {
-                start: 0,
-                end: 999
-            })
+            RangeSpec::Single(ByteRange { start: 0, end: 999 })
         );
     }
 

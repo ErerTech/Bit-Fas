@@ -112,7 +112,10 @@ mod tests {
         sync_file(&file).unwrap();
 
         let mut contents = Vec::new();
-        File::open(&path).unwrap().read_to_end(&mut contents).unwrap();
+        File::open(&path)
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
         assert_eq!(contents, b"hello!!!world");
     }
 
@@ -126,7 +129,10 @@ mod tests {
         sync_file(&file).unwrap();
 
         let mut contents = Vec::new();
-        File::open(&path).unwrap().read_to_end(&mut contents).unwrap();
+        File::open(&path)
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
         assert_eq!(contents.len(), 8);
         assert_eq!(&contents[..4], &[0u8, 0, 0, 0]);
         assert_eq!(&contents[4..], b"0123");
