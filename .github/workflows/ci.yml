@@ -31,7 +31,10 @@ jobs:
           workspaces: "."
 
       - name: Check formatting (whole workspace)
-        run: cargo fmt --all -- --check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo fmt --all -- --check --diff 2>&1 | tee "$RUNNER_TEMP/fmt.log"
 
       - name: Clippy (core + server only)
         run: cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
@@ -51,11 +54,14 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          log="$RUNNER_TEMP/rust.log"
-          [ -f "$log" ] || exit 0
-          notes=$(grep -nE '^(error|warning: unused|thread |  --> |failures:)' "$log" | head -60 | sed 's/%/%25/g; s/\r//g')
-          [ -n "$notes" ] || exit 0
-          printf '%s\n' "$notes" | while IFS= read -r line; do echo "::warning::$line"; done
+          for log in "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/rust.log"; do
+            [ -f "$log" ] || continue
+            echo "--- $log"
+            head -70 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
+              echo "::warning::${line}"
+            done
+          done
+          exit 0
 
   frontend:
     name: Frontend — typecheck, tests, build
@@ -151,9 +157,10 @@ jobs:
         run: |
           log="$RUNNER_TEMP/desktop.log"
           [ -f "$log" ] || exit 0
-          notes=$(grep -nE '^(error|warning: unused|thread |  --> |failed to run custom build)' "$log" | head -60 | sed 's/%/%25/g; s/\r//g')
-          [ -n "$notes" ] || exit 0
-          printf '%s\n' "$notes" | while IFS= read -r line; do echo "::warning::$line"; done
+          head -70 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
+            echo "::warning::${line}"
+          done
+          exit 0
 
       - name: cargo test (desktop crate)
         run: cargo test -p bit-fast
