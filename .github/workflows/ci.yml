@@ -30,6 +30,8 @@ jobs:
         with:
           workspaces: "."
 
+      # The Actions log host is not reachable from every environment, but
+      # annotations are served by the API, so failures are replayed there.
       - name: Check formatting (whole workspace)
         shell: bash
         run: |
@@ -48,20 +50,14 @@ jobs:
           set -o pipefail
           cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust.log"
 
-      # Notifications are readable where job logs are not, so keep the first
-      # cargo diagnostics as annotations instead of burying them in the log.
       - name: Failure details
         if: failure()
         shell: bash
         run: |
           for log in "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/rust.log"; do
             [ -f "$log" ] || continue
-            echo "--- $log"
-            { grep -nE '^(error|warning: unused|warning: unreachable|  --> |Diff in|failures:)|\.rs:[0-9]+:[0-9]+' "$log" | head -45
-              echo '--- tail'
-              tail -20 "$log"; } \
-              | sed 's/%/%25/g; s/\r//g' \
-              | while IFS= read -r line; do echo "::warning::${line}"; done
+            joined=$(head -c 4000 "$log" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            [ -n "$joined" ] && echo "::warning::$log: $joined"
           done
           exit 0
 
@@ -159,11 +155,9 @@ jobs:
         run: |
           log="$RUNNER_TEMP/desktop.log"
           [ -f "$log" ] || exit 0
-          { grep -nE '^(error|warning: unused|  --> |thread |failures:)|cannot find|unresolved|failed to run custom build' "$log" | head -45
-            echo '--- tail'
-            tail -20 "$log"; } \
-            | sed 's/%/%25/g; s/\r//g' \
-            | while IFS= read -r line; do echo "::warning::${line}"; done
+          joined=$(grep -vE '^ *(Compiling|Checking|Adding|Locking|Downloading|Downloaded|Updating|Building)' "$log" \
+            | tail -80 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          [ -n "$joined" ] && echo "::warning::cargo: $joined"
           exit 0
 
       - name: cargo test (desktop crate)
