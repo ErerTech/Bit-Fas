@@ -3,8 +3,8 @@
 ## Commands
 
 ```bash
-cargo test -p bitfast-core          # 102 unit tests, no network, no Tauri
-cargo test -p bitfast-server        # 14 HTTP integration tests on a real socket
+cargo test -p bitfast-core          # 103 unit tests, no network, no Tauri
+cargo test -p bitfast-server        # 23 unit + 16 HTTP integration tests
 cargo test --workspace              # everything, including the Tauri crate's build
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
@@ -20,7 +20,7 @@ npm run build                       # desktop bundle + phone bundle
 
 ## What the Rust suites cover
 
-### `bitfast-core` (unit, 102)
+### `bitfast-core` (unit, 103)
 
 | Module | Behaviour under test |
 | --- | --- |
@@ -30,13 +30,13 @@ npm run build                       # desktop bundle + phone bundle
 | `range` | missing header, explicit and open-ended ranges, clamping, suffix ranges, unsatisfiable (`416`), invalid headers ignored, multi-range served whole, whitespace tolerance |
 | `progress` | speed needs two samples, windowed averaging, ETA from measured speed, counter reset, 150 ms throttle |
 | `db` | insert/read-back, chunk map persistence, duplicate ids, resumable lookup keyed by device+size+key, completed uploads not resumable, in-flight uploads marked interrupted after restart, settings round-trip, file-backed reopen |
-| `fsutil` | positioned writes without shifting, duplicate writes idempotent, staging file never reused, parent directories created |
+| `fsutil` | positioned writes without shifting, duplicate writes idempotent, staging file never reused, parent directories created, moving a verified file onto its reserved destination (including the Windows retry) |
 | `checksum` | BLAKE3 over a file and over a stream, mismatch detection |
 | `shared` | share/list, id resolution, directories and missing files refused, removal, clear |
 | `session` | pairing requires a valid code, expired code refused, pending device has no access, approval issues a working token, revoke kills the token, deny blocks, stop invalidates everything, refreshing the code invalidates the old one, single-instance sessions, device key/name validation, bounded pending queue, tokens not exposed in views |
 | `uploads` | approval before chunks, auto-accept, completion writes the file and reports a checksum, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
 
-### `bitfast-server` (HTTP integration, 14)
+### `bitfast-server` (HTTP integration, 16)
 
 Each test builds a host on an ephemeral port with a temp database and drives it
 through `tower::ServiceExt`, so the real router, middleware and file system are
@@ -56,6 +56,8 @@ exercised:
 12. `stopping_the_session_invalidates_every_token`
 13. `health_and_index_need_no_pairing`
 14. `uploads_of_other_devices_are_invisible`
+15. `the_pairing_code_is_not_a_transfer_credential`
+16. `partial_uploads_stream_into_a_staging_file`
 
 ### Front-end (vitest, 28)
 

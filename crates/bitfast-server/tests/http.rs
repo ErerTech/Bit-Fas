@@ -789,3 +789,212 @@ async fn uploads_of_other_devices_are_invisible() {
         "bob must not see alice's uploads"
     );
 }
+
+/// The QR code carries a short-lived pairing code, not a transfer credential.
+///
+/// Presenting the pairing code as a cookie or as a bearer token must not grant
+/// access to any transfer route: the device still has to be approved by the
+/// host, and only the token issued by that approval works.
+#[tokio::test]
+async fn the_pairing_code_is_not_a_transfer_credential() {
+    let host = make_host(None, Duration::from_secs(300)).await;
+    let code = host.code();
+    assert!(!code.is_empty(), "the session must publish a pairing code");
+
+    let attempts = [
+        ("cookie", format!("bitfast_device={code}")),
+        ("authorization", format!("Bearer {code}")),
+    ];
+
+    for (name, value) in attempts {
+        // Upload announcement.
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/uploads")
+            .header(name, value.clone())
+            .header("content-type", "application/json")
+            .header(XHR_HEADER, "1")
+            .body(Body::from(r#"{"name":"sneaky.bin","size_bytes":64}"#))
+            .unwrap();
+        let (status, _, body) = call(&host.state, request).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "a pairing code must not authorize uploads ({name}): {}",
+            String::from_utf8_lossy(&body)
+        );
+
+        // Shared file listing.
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/v1/files")
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, _) = call(&host.state, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    // Nothing was created on disk by the rejected attempts.
+    let staging = host.incoming_dir().join(".bitfast-partial");
+    let staged = std::fs::read_dir(&staging)
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(staged, 0, "a rejected request must not create a staging file");
+}
+
+/// An in-flight upload exists only as a staging file that grows chunk by chunk.
+///
+/// This is the evidence for "stream to a staging file with bounded memory":
+/// after one 1 MiB chunk the staging file is exactly 1 MiB (nothing is
+/// preallocated, nothing is buffered whole), the incoming folder shows no final
+/// file, and the final name only appears after size and checksum verification.
+#[tokio::test]
+async fn partial_uploads_stream_into_a_staging_file() {
+    let host = make_host(None, Duration::from_secs(300)).await;
+    let cookie = pair_and_approve(&host, DEVICE_KEY).await;
+
+    let chunk_size = s_mib(1) as usize;
+    let tail = 512usize;
+    let total = (chunk_size * 2 + tail) as u64;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/uploads")
+        .header("cookie", format!("bitfast_device={cookie}"))
+        .header("content-type", "application/json")
+        .header(XHR_HEADER, "1")
+        .body(Body::from(format!(
+            r#"{{"name":"staged.bin","size_bytes":{total}}}"#
+        )))
+        .unwrap();
+    let (status, _, body) = call(&host.state, request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let view: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let upload_id = view["id"].as_str().unwrap().to_string();
+    assert_eq!(view["status"], "pending_approval");
+    assert_eq!(view["total_chunks"], 3);
+
+    // Announcing reserves a zero-length placeholder: no bytes are written and
+    // no space is preallocated before the host approves the file.
+    assert_eq!(staged_bytes(&host), 0);
+
+    host.state.approve_upload(&upload_id).unwrap();
+
+    let first: Vec<u8> = (0..chunk_size).map(|offset| (offset % 251) as u8).collect();
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/uploads/{upload_id}/chunks/0"))
+        .header("cookie", format!("bitfast_device={cookie}"))
+        .header(XHR_HEADER, "1")
+        .header("content-length", first.len().to_string())
+        .body(Body::from(first.clone()))
+        .unwrap();
+    let (status, _, body) = call(&host.state, request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    // One staging file, exactly as long as what has been streamed so far.
+    let staging = host.incoming_dir().join(".bitfast-partial");
+    let entries: Vec<PathBuf> = std::fs::read_dir(&staging)
+        .expect("the staging folder must exist for an in-flight upload")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect();
+    assert_eq!(entries.len(), 1, "exactly one staging file per upload");
+    assert_eq!(
+        std::fs::metadata(&entries[0]).unwrap().len(),
+        chunk_size as u64,
+        "the staging file grows by the bytes actually received"
+    );
+    assert_eq!(host.state.snapshot().staged_bytes, chunk_size as u64);
+
+    // The incoming folder still shows nothing but hidden entries.
+    let visible: Vec<String> = std::fs::read_dir(host.incoming_dir())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    assert!(
+        visible.is_empty(),
+        "an unfinished upload must not appear in the incoming folder: {visible:?}"
+    );
+
+    let snapshot = host.state.snapshot();
+    let upload = snapshot
+        .uploads
+        .iter()
+        .find(|candidate| candidate.id == upload_id)
+        .expect("the upload is listed for the host");
+    assert_eq!(upload.received_bytes, chunk_size as u64);
+    assert_eq!(upload.completed_chunks, vec![0]);
+    assert_eq!(upload.missing_chunks, vec![1, 2]);
+
+    // Send the rest, then finish.
+    let second: Vec<u8> = (0..chunk_size).map(|offset| ((offset + 3) % 251) as u8).collect();
+    let last: Vec<u8> = (0..tail).map(|offset| ((offset + 5) % 251) as u8).collect();
+    for (index, payload) in [(1u32, second.clone()), (2u32, last.clone())] {
+        let request = Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/uploads/{upload_id}/chunks/{index}"))
+            .header("cookie", format!("bitfast_device={cookie}"))
+            .header(XHR_HEADER, "1")
+            .header("content-length", payload.len().to_string())
+            .body(Body::from(payload))
+            .unwrap();
+        let (status, _, body) = call(&host.state, request).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    }
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/uploads/{upload_id}/complete"))
+        .header("cookie", format!("bitfast_device={cookie}"))
+        .header(XHR_HEADER, "1")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let (status, _, body) = call(&host.state, request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let mut expected = first;
+    expected.extend_from_slice(&second);
+    expected.extend_from_slice(&last);
+    let received = std::fs::read(host.incoming_dir().join("staged.bin")).unwrap();
+    assert_eq!(received.len() as u64, total);
+    assert_eq!(received, expected);
+    assert_eq!(
+        staged_files(&host),
+        0,
+        "the staging file must be gone once the file is moved into place"
+    );
+}
+
+/// Bytes currently sitting in the staging folder.
+fn staged_bytes(host: &Host) -> u64 {
+    let staging = host.incoming_dir().join(".bitfast-partial");
+    std::fs::read_dir(&staging)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.metadata().ok())
+                .filter(|metadata| metadata.is_file())
+                .map(|metadata| metadata.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Number of regular files currently sitting in the staging folder.
+fn staged_files(host: &Host) -> usize {
+    let staging = host.incoming_dir().join(".bitfast-partial");
+    std::fs::read_dir(&staging)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .count()
+        })
+        .unwrap_or(0)
+}

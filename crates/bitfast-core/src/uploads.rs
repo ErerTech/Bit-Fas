@@ -634,7 +634,14 @@ impl UploadManager {
         // Reserve a non-colliding destination (create_new, so two uploads with
         // the same name cannot race) and rename the staging file over it.
         let destination = sanitize::reserve_destination(&self.incoming_dir, &display_name)?;
-        if let Err(err) = tokio::fs::rename(&part_path, &destination).await {
+        let moved = {
+            let from = part_path.clone();
+            let to = destination.clone();
+            tokio::task::spawn_blocking(move || fsutil::move_into_place(&from, &to))
+                .await
+                .map_err(|err| CoreError::Other(format!("could not move the finished file: {err}")))?
+        };
+        if let Err(err) = moved {
             let error = CoreError::Io(err);
             self.fail(&session, &error.to_string());
             return Err(error);

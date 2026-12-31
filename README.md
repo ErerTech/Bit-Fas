@@ -31,6 +31,7 @@ before you rely on it — it says exactly what was executed and what was not.
 - [Firewall and Wi-Fi troubleshooting](#firewall-and-wi-fi-troubleshooting)
 - [Benchmarking](#benchmarking)
 - [Tests](#tests)
+- [Milestone map](docs/MILESTONE.md)
 - [Verification status](#verification-status)
 - [Project layout](#project-layout)
 - [Not in this release](#not-in-this-release)
@@ -251,7 +252,7 @@ outperform many small ones.
 ## Tests
 
 ```bash
-# Rust: 102 unit tests in bitfast-core, 14 HTTP integration tests in bitfast-server
+# Rust: 103 unit tests in bitfast-core, 23 unit + 16 HTTP integration tests in bitfast-server
 cargo test -p bitfast-core -p bitfast-server
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
@@ -263,11 +264,14 @@ npm test
 ```
 
 What the tests cover (mapped to the requirements): pairing-code expiry and
-reuse, unapproved/cookie-forged access, per-device permissions, filename and
-path sanitisation, chunk index/size boundaries, duplicate chunks, partial and
-interrupted writes, resume state across a host restart, upload completion with
-size and BLAKE3 verification, `Range`/`HEAD` downloads including invalid ranges,
-session stop invalidating every token, and CSRF/origin checks.
+reuse, unapproved/cookie-forged access, the pairing code being refused as a
+transfer credential, per-device permissions, filename and path sanitisation,
+chunk index/size boundaries, duplicate chunks, partial and interrupted writes,
+the staging file growing exactly by the bytes received, resume state across a
+host restart, upload completion with size and BLAKE3 verification, `Range`/`HEAD`
+downloads including invalid ranges, session stop invalidating every token, and
+CSRF/origin checks. [docs/MILESTONE.md](docs/MILESTONE.md) maps each requirement
+to the code and test that covers it.
 
 [docs/TESTING.md](docs/TESTING.md) lists each test and the manual checks that
 still need a real phone.
@@ -279,7 +283,7 @@ Honest summary of what was executed where, for this commit:
 | Area | Status |
 | --- | --- |
 | `bitfast-core`, `bitfast-server`, Tauri crate | Written and reviewed, **not compiled here** — the build environment had no Rust toolchain and no access to crates.io. Syntax was checked with a Rust parser; `cargo build`/`test`/`clippy`/`fmt` must be run on your machine. |
-| Rust test suites | 102 unit + 14 integration tests exist; **not executed** for the same reason. |
+| Rust test suites | 103 core unit, 23 server unit and 16 HTTP integration tests exist; **not executed** for the same reason. |
 | Front-end type check | `tsc --noEmit` — passed. |
 | Front-end unit tests | `vitest run` — 28/28 passed. |
 | Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; the phone bundle is embedded in `crates/bitfast-server/mobile-web/`. |
