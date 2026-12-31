@@ -23,16 +23,25 @@ pub fn base_url(ip: &str, port: u16) -> String {
 }
 
 /// Render the pairing URL as an inline SVG (used by the desktop UI).
+///
+/// The crate renders a standalone XML document; the desktop UI injects this
+/// string into the DOM, so only the `<svg>` element itself is returned.
 pub fn qr_svg(link: &str) -> Result<String> {
     let code = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::M)
         .map_err(|err| CoreError::Other(format!("could not build QR code: {err}")))?;
-    Ok(code
+    let document = code
         .render::<svg::Color>()
         .min_dimensions(240, 240)
         .quiet_zone(true)
         .dark_color(svg::Color("#0b1220"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    match document.find("<svg") {
+        Some(start) => Ok(document[start..].to_string()),
+        None => Err(CoreError::Other(
+            "QR renderer produced no <svg> element".to_string(),
+        )),
+    }
 }
 
 /// Render the pairing URL for a terminal (the headless dev host).
@@ -60,11 +69,14 @@ mod tests {
     }
 
     #[test]
-    fn svg_contains_a_qr_path() {
+    fn svg_is_a_self_contained_element() {
         let svg = qr_svg(&pairing_url("10.0.0.5", 47823, "TESTCODE1234")).unwrap();
-        assert!(svg.starts_with("<svg"));
-        assert!(svg.contains("path"));
-        assert!(svg.contains("240"));
+        // The UI injects this string into the DOM, so it must start with the
+        // element itself - no XML prolog, no wrapper.
+        assert!(svg.starts_with("<svg"), "unexpected prefix: {}", &svg[..40]);
+        assert!(svg.contains("viewBox"), "the SVG must scale with its box");
+        assert!(svg.contains("path"), "the QR modules are drawn as a path");
+        assert!(svg.ends_with("</svg>"));
     }
 
     #[test]

@@ -31,6 +31,7 @@ before you rely on it — it says exactly what was executed and what was not.
 - [Firewall and Wi-Fi troubleshooting](#firewall-and-wi-fi-troubleshooting)
 - [Benchmarking](#benchmarking)
 - [Tests](#tests)
+- [Local smoke test](docs/LOCAL_SMOKE_TEST.md)
 - [Verification status](#verification-status)
 - [Project layout](#project-layout)
 - [Not in this release](#not-in-this-release)
@@ -251,12 +252,12 @@ outperform many small ones.
 ## Tests
 
 ```bash
-# Rust: 102 unit tests in bitfast-core, 14 HTTP integration tests in bitfast-server
+# Rust: 104 unit tests in bitfast-core, 23 unit + 15 HTTP integration tests in bitfast-server
 cargo test -p bitfast-core -p bitfast-server
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
 
-# Front-end: type check, then 28 unit tests
+# Front-end: type check, then 32 unit tests
 cd apps/desktop
 npm run typecheck
 npm test
@@ -266,8 +267,9 @@ What the tests cover (mapped to the requirements): pairing-code expiry and
 reuse, unapproved/cookie-forged access, per-device permissions, filename and
 path sanitisation, chunk index/size boundaries, duplicate chunks, partial and
 interrupted writes, resume state across a host restart, upload completion with
-size and BLAKE3 verification, `Range`/`HEAD` downloads including invalid ranges,
-session stop invalidating every token, and CSRF/origin checks.
+size and BLAKE3 verification, zero-byte uploads and empty-file downloads
+(`HEAD` length 0, `416` on every range), `Range`/`HEAD` downloads including
+invalid ranges, session stop invalidating every token, and CSRF/origin checks.
 
 [docs/TESTING.md](docs/TESTING.md) lists each test and the manual checks that
 still need a real phone.
@@ -278,11 +280,12 @@ Honest summary of what was executed where, for this commit:
 
 | Area | Status |
 | --- | --- |
-| `bitfast-core`, `bitfast-server`, Tauri crate | Written and reviewed, **not compiled here** — the build environment had no Rust toolchain and no access to crates.io. Syntax was checked with a Rust parser; `cargo build`/`test`/`clippy`/`fmt` must be run on your machine. |
-| Rust test suites | 102 unit + 14 integration tests exist; **not executed** for the same reason. |
-| Front-end type check | `tsc --noEmit` — passed. |
-| Front-end unit tests | `vitest run` — 28/28 passed. |
-| Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; the phone bundle is embedded in `crates/bitfast-server/mobile-web/`. |
+| Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. Green. macOS and Windows builds are **not** covered. |
+| Rust test suites | 104 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — all passing in CI. |
+| Front-end type check | `tsc --noEmit` — passed locally and in CI. |
+| Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
+| Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
+| Formatting | The tree has never been reformatted: `cargo fmt --all -- --check` reports a diff and CI surfaces it as an annotation without failing. Run `cargo fmt --all` once, then make that check blocking. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
 

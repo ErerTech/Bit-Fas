@@ -111,7 +111,9 @@ export function TransferPanel({
               const live = progress[upload.id];
               const transferred = live?.transferred_bytes ?? upload.received_bytes;
               const total = live?.total_bytes ?? upload.size_bytes;
-              const percentage = total > 0 ? Math.min(100, (transferred / total) * 100) : 0;
+              const finished = upload.status === 'completed';
+              const percentage =
+                total > 0 ? Math.min(100, (transferred / total) * 100) : finished ? 100 : 0;
               return (
                 <li key={upload.id} className="rounded-xl border border-ink-200 p-3">
                   <div className="flex items-center justify-between gap-2">
@@ -135,8 +137,14 @@ export function TransferPanel({
                   </div>
                   <div className="mt-1 flex items-center justify-between text-xs text-ink-600">
                     <span>
-                      {formatBytes(transferred)} of {formatBytes(total)} ·{' '}
-                      {formatSpeed(live?.bytes_per_sec ?? 0)}
+                      {total === 0 ? (
+                        <>Empty file · nothing to receive</>
+                      ) : (
+                        <>
+                          {formatBytes(transferred)} of {formatBytes(total)} ·{' '}
+                          {formatSpeed(live?.bytes_per_sec ?? 0)}
+                        </>
+                      )}
                     </span>
                     <span>{live ? formatEta(live.eta_seconds) : '—'}</span>
                   </div>

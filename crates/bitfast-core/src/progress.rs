@@ -47,6 +47,9 @@ pub struct ProgressSnapshot {
 }
 
 impl ProgressSnapshot {
+    /// One flat constructor for the progress event so every field is named at
+    /// the call site; folding it into a builder would only add indirection.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         transfer_id: impl Into<String>,
         direction: Direction,

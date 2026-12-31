@@ -134,7 +134,17 @@ export function App() {
   }
 
   if (phase === 'ready' && session) {
-    return <SessionScreen client={client} session={session} hostName={hostName} />;
+    return (
+      <SessionScreen
+        client={client}
+        session={session}
+        hostName={hostName}
+        onSessionEnded={(endedMessage) => {
+          setMessage(endedMessage);
+          setPhase('stopped');
+        }}
+      />
+    );
   }
 
   return (
@@ -145,11 +155,9 @@ export function App() {
       </header>
 
       {phase === 'stopped' ? (
-        <Banner tone="error" title="The host stopped sharing" live="assertive">
+        <Banner tone="error" title="Session ended or stopped" live="assertive">
           <p>{message}</p>
-          <p className="mt-2">
-            Ask the host to start a new session, then scan the new QR code.
-          </p>
+          <p className="mt-2">Ask the host to start a new session, then scan the new QR code.</p>
         </Banner>
       ) : null}
 

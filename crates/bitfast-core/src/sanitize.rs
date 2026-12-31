@@ -50,7 +50,7 @@ pub fn sanitize_filename(raw: &str) -> Result<String> {
     // some filesystems, which would let two names collide.
     let cleaned = cleaned.trim_matches(|c: char| c == ' ').to_string();
     let cleaned = cleaned
-        .trim_end_matches(|c: char| c == '.' || c == ' ')
+        .trim_end_matches(['.', ' '])
         .to_string();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         return Err(CoreError::InvalidName(
@@ -119,7 +119,10 @@ pub fn unique_destination(dir: &Path, name: &str) -> Result<PathBuf> {
         .and_then(|s| s.to_str())
         .unwrap_or("file")
         .to_string();
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_string());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_string());
 
     for counter in 1..=9999u32 {
         let file_name = match &ext {
@@ -150,7 +153,10 @@ pub fn reserve_destination(dir: &Path, name: &str) -> Result<PathBuf> {
         .and_then(|s| s.to_str())
         .unwrap_or("file")
         .to_string();
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_string());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_string());
 
     for counter in 0..=9999u32 {
         let file_name = if counter == 0 {

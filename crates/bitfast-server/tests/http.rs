@@ -146,7 +146,7 @@ async fn assert_can_pair(host: &Host, device_key: &str) -> String {
         r#"{{"code":"{}","device_key":"{}","device_name":"Test Phone","platform":"test"}}"#,
         host.code(), device_key
     );
-    let (status, headers, body) =
+    let (status, _headers, body) =
         call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{}", String::from_utf8_lossy(&body));
 
@@ -788,4 +788,90 @@ async fn uploads_of_other_devices_are_invisible() {
         serde_json::json!([]),
         "bob must not see alice's uploads"
     );
+}
+
+/// A zero-byte file is still a real file: it completes with no chunk write at
+/// all, hashes to the BLAKE3 digest of empty input, and downloads as an empty
+/// body. `HEAD` reports length 0 and every range on it is unsatisfiable.
+#[tokio::test]
+async fn a_zero_byte_upload_downloads_as_an_empty_file() {
+    const EMPTY_BLAKE3: &str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+
+    let host = make_host(None, Duration::from_secs(300)).await;
+    let cookie = pair_and_approve(&host, DEVICE_KEY).await;
+
+    // Announce an empty file.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/uploads")
+        .header("cookie", format!("bitfast_device={cookie}"))
+        .header("content-type", "application/json")
+        .header(XHR_HEADER, "1")
+        .body(Body::from(
+            r#"{"name":"empty.bin","size_bytes":0,"resume_key":"empty-1"}"#,
+        ))
+        .unwrap();
+    let (status, _, body) = call(&host.state, request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let view: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let upload_id = view["id"].as_str().unwrap().to_string();
+    assert_eq!(view["total_chunks"], 0);
+    assert_eq!(view["received_bytes"], 0);
+    assert_eq!(view["status"], "pending_approval");
+    assert!(view["missing_chunks"].as_array().unwrap().is_empty());
+
+    host.state.approve_upload(&upload_id).unwrap();
+
+    // No chunk PUT happens; completion must still succeed.
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/uploads/{upload_id}/complete"))
+        .header("cookie", format!("bitfast_device={cookie}"))
+        .header(XHR_HEADER, "1")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let (status, _, body) = call(&host.state, request).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let done: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(done["checksum"], EMPTY_BLAKE3);
+    assert_eq!(done["size_bytes"], 0);
+    assert_eq!(done["final_name"], "empty.bin");
+
+    let path = host.incoming_dir().join("empty.bin");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+
+    // Share the received file so the phone side can fetch it.
+    let shared = host.state.add_shared_file(&path).unwrap();
+    let uri = format!("/api/v1/files/{}", shared.file.id);
+
+    let (status, headers, body) = call(&host.state, authed("GET", &uri, &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get("content-length").unwrap().to_str().unwrap(), "0");
+    assert!(body.is_empty(), "the download body must be empty");
+
+    let (status, headers, body) = call(&host.state, authed("HEAD", &uri, &cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get("content-length").unwrap().to_str().unwrap(), "0");
+    assert_eq!(headers.get("accept-ranges").unwrap().to_str().unwrap(), "bytes");
+    assert!(body.is_empty());
+
+    // RFC 7233: an empty representation has no satisfiable range.
+    for range in ["bytes=0-0", "bytes=0-"] {
+        let request = Request::builder()
+            .method("GET")
+            .uri(&uri)
+            .header("cookie", format!("bitfast_device={cookie}"))
+            .header("range", range)
+            .body(Body::empty())
+            .unwrap();
+        let (status, headers, body) = call(&host.state, request).await;
+        assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE, "range {range}");
+        assert_eq!(
+            headers.get("content-range").unwrap().to_str().unwrap(),
+            "bytes */0",
+            "range {range}"
+        );
+        assert!(String::from_utf8_lossy(&body).contains("range_not_satisfiable"));
+    }
 }

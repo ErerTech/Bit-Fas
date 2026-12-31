@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, BitFastClient } from '../src/lib/api';
+import { ApiError, BitFastClient, awaitingApproval, sessionEnded } from '../src/lib/api';
 import type { UploadView } from '../src/lib/types';
 
 interface FetchCall {
@@ -92,6 +92,31 @@ describe('BitFastClient', () => {
     const client = new BitFastClient({ fetchImpl: impl });
     const error = await client.files().catch((err: unknown) => err);
     expect((error as ApiError).code).toBe('http_500');
+  });
+
+  it('maps the host error codes to session states without conflating them', () => {
+    // 410 / session_stopped: the sharing session is over.
+    expect(sessionEnded(new ApiError(410, 'session_stopped', 'gone'))).toBe(true);
+    expect(awaitingApproval(new ApiError(410, 'session_stopped', 'gone'))).toBe(false);
+
+    // 401 / not_paired: only this device lacks approval; the session may be fine.
+    expect(awaitingApproval(new ApiError(401, 'not_paired', 'not approved'))).toBe(true);
+    expect(sessionEnded(new ApiError(401, 'not_paired', 'not approved'))).toBe(false);
+
+    // Pairing and permission errors are neither.
+    for (const error of [
+      new ApiError(403, 'pairing_expired', 'expired'),
+      new ApiError(403, 'pairing_invalid', 'invalid'),
+      new ApiError(403, 'upload_not_allowed', 'denied'),
+      new ApiError(404, 'unknown_upload', 'gone'),
+      new ApiError(500, 'internal', 'boom'),
+      new ApiError(0, 'network_error', 'offline'),
+      new Error('boom'),
+      'nope',
+    ]) {
+      expect(sessionEnded(error)).toBe(false);
+      expect(awaitingApproval(error)).toBe(false);
+    }
   });
 
   it('builds encoded download urls', () => {

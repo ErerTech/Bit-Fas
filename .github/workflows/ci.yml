@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Fast signal: the pure-Rust crates. No GTK/WebKit needed, so a compile error
+  # surfaces here in about a minute instead of after the Tauri dependencies.
+  rust-core-and-server:
+    name: Rust — core & server (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      # Advisory for now: the tree predates this check and has never been run
+      # through rustfmt, so the step reports the diff as an annotation instead of
+      # failing the build. Run `cargo fmt --all` once, then drop continue-on-error.
+      # Annotations are also capped at a few KB each, hence the chunking.
+      - name: Check formatting (whole workspace)
+        shell: bash
+        continue-on-error: true
+        run: |
+          set +e
+          cargo fmt --all -- --check > "$RUNNER_TEMP/fmt.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            rm -f "$RUNNER_TEMP"/fmtpart.*
+            split -b 3400 "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/fmtpart."
+            i=0
+            for part in "$RUNNER_TEMP"/fmtpart.*; do
+              i=$((i + 1))
+              [ "$i" -le 9 ] || break
+              echo "::warning::fmt$i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            done
+          fi
+          exit "$status"
+
+      - name: Clippy (core + server only)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings \
+            2>&1 | tee "$RUNNER_TEMP/clippy.log"
+
+      # bitfast-server embeds crates/bitfast-server/mobile-web with include_dir!.
+      # That bundle is committed, so this job needs no Node step; job `frontend`
+      # rebuilds it and fails if the committed copy is stale.
+      - name: Tests (core + server)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust.log"
+
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          for log in "$RUNNER_TEMP"/clippy.log "$RUNNER_TEMP"/rust.log; do
+            [ -f "$log" ] || continue
+            rm -f "$RUNNER_TEMP"/lgpart.*
+            split -b 3400 "$log" "$RUNNER_TEMP/lgpart."
+            i=0
+            for part in "$RUNNER_TEMP"/lgpart.*; do
+              i=$((i + 1))
+              [ "$i" -le 9 ] || break
+              echo "::warning::$log part $i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            done
+          done
+          exit 0
+
+  frontend:
+    name: Frontend — typecheck, tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build desktop and phone bundles
+        run: npm run build
+
+      # The phone bundle is committed because the Rust server embeds it at
+      # compile time. Fail if it does not match a fresh build of the sources.
+      - name: Committed phone bundle is up to date
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git diff --exit-code -- crates/bitfast-server/mobile-web || {
+            echo "::error::crates/bitfast-server/mobile-web is stale. Run 'npm run build:mobile' in apps/desktop and commit the result.";
+            exit 1;
+          }
+
+      - name: Upload bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: bit-fast-frontend
+          path: |
+            apps/desktop/dist
+            crates/bitfast-server/mobile-web
+          if-no-files-found: error
+          retention-days: 3
+
+  # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
+  # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at
+  # compile time. Jobs do not share files, so this job builds the frontend itself.
+  desktop-check:
+    name: Tauri desktop crate (check + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri v2 Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file pkg-config patchelf \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Build the bundles Tauri embeds
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: cargo check (desktop crate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p bit-fast --all-targets 2>&1 | tee "$RUNNER_TEMP/check.log"
+
+      - name: cargo test (desktop crate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bit-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Headless host binary builds
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build -p bitfast-server --bin bitfast-dev 2>&1 | tee "$RUNNER_TEMP/dev.log"
+
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          for log in "$RUNNER_TEMP"/check.log "$RUNNER_TEMP"/test.log "$RUNNER_TEMP"/dev.log; do
+            [ -f "$log" ] || continue
+            joined=$(grep -vE '^ *(Compiling|Checking|Adding|Locking|Downloading|Downloaded|Updating|Building)' "$log" \
+              | tail -80 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            [ -n "$joined" ] && echo "::warning::$log: $joined"
+          done
+          exit 0

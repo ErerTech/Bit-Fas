@@ -6,10 +6,20 @@ interface ProgressBarProps {
   /** Accessible description, e.g. "Uploading holiday.jpg". */
   label: string;
   tone?: 'brand' | 'danger';
+  /** A zero-byte upload is "complete" without ever moving a byte. */
+  completed?: boolean;
 }
 
-export function ProgressBar({ transferred, total, label, tone = 'brand' }: ProgressBarProps) {
-  const value = percent(transferred, total);
+export function ProgressBar({
+  transferred,
+  total,
+  label,
+  tone = 'brand',
+  completed = false,
+}: ProgressBarProps) {
+  // `percent` already refuses to divide by zero; an empty file shows 0% while it
+  // is being verified and 100% once the host has confirmed it.
+  const value = total <= 0 ? (completed ? 100 : 0) : percent(transferred, total);
   return (
     <div
       className="progress-track"

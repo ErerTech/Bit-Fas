@@ -314,7 +314,6 @@ fn file_stream(
         match read_state.file.read(&mut read_state.buffer[..want]).await {
             Ok(0) => {
                 // The file shrank under us; stop and let the client retry.
-                read_state.failed = true;
                 None
             }
             Ok(read) => {
