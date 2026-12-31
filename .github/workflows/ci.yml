@@ -40,7 +40,22 @@ jobs:
       # That bundle is committed, so this job needs no Node step; job `frontend`
       # rebuilds it and fails if the committed copy is stale.
       - name: Tests (core + server)
-        run: cargo test -p bitfast-core -p bitfast-server -- --nocapture
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust.log"
+
+      # Notifications are readable where job logs are not, so keep the first
+      # cargo diagnostics as annotations instead of burying them in the log.
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/rust.log"
+          [ -f "$log" ] || exit 0
+          notes=$(grep -nE '^(error|warning: unused|thread |  --> |failures:)' "$log" | head -60 | sed 's/%/%25/g; s/\r//g')
+          [ -n "$notes" ] || exit 0
+          printf '%s\n' "$notes" | while IFS= read -r line; do echo "::warning::$line"; done
 
   frontend:
     name: Frontend — typecheck, tests, build
@@ -125,7 +140,20 @@ jobs:
           npm run build
 
       - name: cargo check (desktop crate)
-        run: cargo check -p bit-fast --all-targets
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p bit-fast --all-targets 2>&1 | tee "$RUNNER_TEMP/desktop.log"
+
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/desktop.log"
+          [ -f "$log" ] || exit 0
+          notes=$(grep -nE '^(error|warning: unused|thread |  --> |failed to run custom build)' "$log" | head -60 | sed 's/%/%25/g; s/\r//g')
+          [ -n "$notes" ] || exit 0
+          printf '%s\n' "$notes" | while IFS= read -r line; do echo "::warning::$line"; done
 
       - name: cargo test (desktop crate)
         run: cargo test -p bit-fast
