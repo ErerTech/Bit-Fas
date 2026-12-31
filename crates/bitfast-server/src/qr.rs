@@ -23,16 +23,25 @@ pub fn base_url(ip: &str, port: u16) -> String {
 }
 
 /// Render the pairing URL as an inline SVG (used by the desktop UI).
+///
+/// The crate renders a standalone XML document; the desktop UI injects this
+/// string into the DOM, so only the `<svg>` element itself is returned.
 pub fn qr_svg(link: &str) -> Result<String> {
     let code = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::M)
         .map_err(|err| CoreError::Other(format!("could not build QR code: {err}")))?;
-    Ok(code
+    let document = code
         .render::<svg::Color>()
         .min_dimensions(240, 240)
         .quiet_zone(true)
         .dark_color(svg::Color("#0b1220"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    match document.find("<svg") {
+        Some(start) => Ok(document[start..].to_string()),
+        None => Err(CoreError::Other(
+            "QR renderer produced no <svg> element".to_string(),
+        )),
+    }
 }
 
 /// Render the pairing URL for a terminal (the headless dev host).
