@@ -85,6 +85,14 @@ export function App() {
     };
   }, [refresh, scheduleRefresh]);
 
+  // Events can be missed (a lagged bus, a restarted bridge, a watchdog stop on a
+  // machine that slept), so reconcile with the backend on a slow timer as well.
+  // This is what keeps a dead session from leaving live-looking controls behind.
+  useEffect(() => {
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../src/lib/api';
 import { UploadEngine, type JobView, type UploaderClient } from '../src/lib/uploader';
 import type { CompleteResponse, UploadStatus, UploadView } from '../src/lib/types';
 
@@ -138,6 +139,64 @@ function makeFile(bytes: number[]): File {
 }
 
 describe('UploadEngine', () => {
+  it('finishes a zero-byte file without sending a chunk', async () => {
+    const host = new FakeHost();
+    const engine = makeEngine(host, []);
+
+    engine.addFiles([new File([], 'empty.bin')]);
+    await engine.startAll();
+
+    const [job] = engine.snapshot();
+    expect(host.putIndices).toEqual([]);
+    expect(host.completeCalls).toBe(1);
+    expect(job?.state).toBe('done');
+    expect(job?.chunksTotal).toBe(0);
+    expect(job?.chunksDone).toBe(0);
+    expect(job?.transferredBytes).toBe(0);
+    expect(engine.hasActiveJobs()).toBe(false);
+  });
+
+  it('stops making requests when the host reports the session ended', async () => {
+    const host = new FakeHost();
+    const engine = makeEngine(host, []);
+    let putAttempts = 0;
+    host.beforePut = async () => {
+      putAttempts += 1;
+      throw new ApiError(410, 'session_stopped', 'the host stopped sharing');
+    };
+
+    engine.addFiles([makeFile([0, 1, 2, 3, 4])]);
+    await engine.startAll();
+
+    const [job] = engine.snapshot();
+    expect(putAttempts).toBe(1); // a terminal error is not retried
+    expect(host.putIndices).toEqual([]);
+    expect(host.completeCalls).toBe(0);
+    expect(job?.state).toBe('failed');
+    expect(job?.message).toMatch(/stopped sharing/i);
+    expect(engine.hasActiveJobs()).toBe(false);
+  });
+
+  it('treats 401 as awaiting approval instead of an expired session', async () => {
+    const host = new FakeHost();
+    const engine = makeEngine(host, []);
+    let putAttempts = 0;
+    host.beforePut = async () => {
+      putAttempts += 1;
+      throw new ApiError(401, 'not_paired', 'This device is not approved.');
+    };
+
+    engine.addFiles([makeFile([0, 1, 2, 3, 4])]);
+    await engine.startAll();
+
+    const [job] = engine.snapshot();
+    expect(putAttempts).toBe(1);
+    expect(job?.state).toBe('paused'); // resumable: approval may come back
+    expect(job?.message).toMatch(/approve/i);
+    expect(job?.state).not.toBe('failed');
+    expect(engine.hasActiveJobs()).toBe(false);
+  });
+
   it('sends every chunk in order and finalizes', async () => {
     const host = new FakeHost();
     const updates: JobView[][] = [];

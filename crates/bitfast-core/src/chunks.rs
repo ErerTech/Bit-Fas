@@ -227,6 +227,24 @@ mod tests {
     const MIB: u64 = 1024 * 1024;
 
     #[test]
+    fn a_zero_byte_file_has_no_chunks_and_rejects_every_index() {
+        let mut tracker = ChunkTracker::new(0, MIB).unwrap();
+
+        assert_eq!(tracker.total_chunks(), 0);
+        assert_eq!(tracker.missing_count(), 0);
+        assert!(tracker.missing_chunks().is_empty());
+
+        // Nothing can be addressed: no offset, no length, no completion bit.
+        assert_eq!(tracker.offset(0), None);
+        assert_eq!(tracker.chunk_len(0), None);
+        assert!(!tracker.is_completed(0));
+        assert!(matches!(
+            tracker.mark_completed(0),
+            Err(CoreError::ChunkOutOfRange { index: 0, total: 0 })
+        ));
+    }
+
+    #[test]
     fn chunk_math_for_exact_multiple() {
         let tracker = ChunkTracker::new(24 * MIB, 8 * MIB).unwrap();
         assert_eq!(tracker.total_chunks(), 3);

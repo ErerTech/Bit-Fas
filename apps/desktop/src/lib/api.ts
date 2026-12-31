@@ -28,6 +28,28 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Map the host's terminal error codes to the states the UI must show.
+ *
+ * `session_stopped` (HTTP 410) means the sharing session itself is over: every
+ * token is dead and the phone has to scan a new QR code.
+ *
+ * `not_paired` (HTTP 401) only means *this device* is not approved — the
+ * session can be running perfectly well, so the user must be told to wait for
+ * approval, not that the session expired.
+ *
+ * Everything else (pairing errors, permission errors, network failures) is a
+ * different situation and must not be mistaken for either of the above.
+ */
+export function sessionEnded(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 410 || error.code === 'session_stopped');
+}
+
+/** True when this device is unapproved but the session may still be running. */
+export function awaitingApproval(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.code === 'not_paired');
+}
+
 export interface ClientOptions {
   /** Origin prefix; empty means "the page's own origin". */
   baseUrl?: string;

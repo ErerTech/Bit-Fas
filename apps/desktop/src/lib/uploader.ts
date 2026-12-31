@@ -9,6 +9,7 @@
 //  * after a reload or a host restart, the resume key maps to the same upload,
 //    so only the missing chunks are re-sent.
 
+import { awaitingApproval, sessionEnded } from './api';
 import type { CompleteResponse, UploadView } from './types';
 
 export type JobState =
@@ -282,6 +283,9 @@ export class UploadEngine {
             break;
           } catch (error) {
             if (signal.aborted) throw error;
+            // Retrying cannot help when the host has already decided: the
+            // session is gone (410) or this device is not approved (401).
+            if (sessionEnded(error) || awaitingApproval(error)) throw error;
             attempt += 1;
             if (attempt > this.maxRetries) throw error;
             job.message = `Connection hiccup — retrying chunk ${index + 1}…`;
@@ -318,6 +322,16 @@ export class UploadEngine {
       if (signal.aborted) {
         job.state = 'paused';
         job.message = 'Paused. Nothing is lost — resume when you are ready.';
+      } else if (awaitingApproval(error)) {
+        // The session may be fine; this device simply is not approved (host
+        // restart, or the host revoked it). Keep the upload resumable.
+        job.state = 'paused';
+        job.message =
+          'Waiting for the laptop to approve this device again — resume when it does.';
+      } else if (sessionEnded(error)) {
+        job.state = 'failed';
+        job.message =
+          'The laptop stopped sharing. Scan a new QR code, then send this file again to resume.';
       } else {
         job.state = 'failed';
         job.message = describeError(error);

@@ -919,6 +919,40 @@ mod tests {
         assert_eq!(view.status, UploadStatus::Accepted);
     }
 
+    /// BLAKE3 of an empty input, quoted so a dependency change cannot hide it.
+    const EMPTY_BLAKE3: &str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+
+    #[tokio::test]
+    async fn a_zero_byte_upload_completes_without_any_chunk() {
+        let (dir, manager) = setup();
+        let view = manager.request(request("empty.bin", 0)).await.unwrap();
+
+        assert_eq!(view.total_chunks, 0);
+        assert!(view.missing_chunks.is_empty());
+        assert_eq!(view.received_bytes, 0);
+        assert_eq!(view.status, UploadStatus::PendingApproval);
+
+        manager.approve(&view.id).unwrap();
+        let completed = manager.complete(&view.id, None).await.unwrap();
+
+        assert_eq!(completed.size_bytes, 0);
+        assert_eq!(completed.final_name, "empty.bin");
+        assert_eq!(completed.checksum, EMPTY_BLAKE3);
+        assert_eq!(completed.checksum, blake3::hash(b"").to_hex().to_string());
+
+        let path = dir.path().join("Incoming").join("empty.bin");
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert!(metadata.is_file());
+        assert_eq!(metadata.len(), 0);
+
+        // The staging file is gone: the empty file was moved into place.
+        let staging = dir.path().join("Incoming").join(STAGING_DIR_NAME);
+        let leftovers: Vec<_> = std::fs::read_dir(&staging)
+            .map(|entries| entries.flatten().collect())
+            .unwrap_or_default();
+        assert!(leftovers.is_empty(), "staging folder should be empty");
+    }
+
     #[tokio::test]
     async fn complete_writes_the_file_and_reports_a_checksum() {
         let (_dir, manager) = setup();

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { awaitingApproval, sessionEnded } from '../../src/lib/api';
 import type { BitFastClient } from '../../src/lib/api';
 import type { SessionDescription } from '../../src/lib/types';
 import { UploadEngine, type JobView } from '../../src/lib/uploader';
@@ -12,9 +13,22 @@ interface SessionScreenProps {
   client: BitFastClient;
   session: SessionDescription;
   hostName: string;
+  /**
+   * Called when the host's sharing session is gone for good (HTTP 410). The
+   * host's staging file survives, so re-selecting the same file after pairing
+   * with the new session resumes it — the resume key is name|size|lastModified.
+   */
+  onSessionEnded: (message: string) => void;
 }
 
-export function SessionScreen({ client, session, hostName }: SessionScreenProps) {
+/** Shown when the session really is over (410 session_stopped). */
+const SESSION_ENDED_MESSAGE =
+  'The laptop stopped sharing, or the pairing expired. Anything in progress is paused — nothing on disk is lost.';
+
+/** States that still hold a request open. */
+const ACTIVE_STATES = ['queued', 'uploading', 'awaiting_approval', 'verifying'] as const;
+
+export function SessionScreen({ client, session, hostName, onSessionEnded }: SessionScreenProps) {
   const [tab, setTab] = useState<Tab>(session.device.can_download ? 'receive' : 'send');
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [backgrounded, setBackgrounded] = useState(false);
@@ -28,6 +42,56 @@ export function SessionScreen({ client, session, hostName }: SessionScreenProps)
       }),
   );
   const pausedBefore = useRef(false);
+  const [awaitingHost, setAwaitingHost] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const ended = useRef(false);
+
+  const pauseActiveJobs = useCallback(() => {
+    for (const job of engine.snapshot()) {
+      if ((ACTIVE_STATES as readonly string[]).includes(job.state)) engine.pause(job.key);
+    }
+  }, [engine]);
+
+  /**
+   * Ask the host whether this session still exists and this device is still
+   * approved. 410 means the session ended; 401 means only the approval is
+   * missing (the session may be fine) — those are very different messages.
+   */
+  const checkSession = useCallback(async () => {
+    if (ended.current) return;
+    try {
+      await client.session();
+      setAwaitingHost(false);
+      setUnreachable(false);
+    } catch (error) {
+      if (sessionEnded(error)) {
+        ended.current = true;
+        pauseActiveJobs();
+        onSessionEnded(SESSION_ENDED_MESSAGE);
+        return;
+      }
+      if (awaitingApproval(error)) {
+        pauseActiveJobs();
+        setAwaitingHost(true);
+        setUnreachable(false);
+        return;
+      }
+      // A dropped connection is not a session decision — say so and keep going.
+      setUnreachable(true);
+    }
+  }, [client, onSessionEnded, pauseActiveJobs]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void checkSession(), 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkSession();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [checkSession]);
 
   // Mobile browsers suspend (or throttle) background pages. Say so instead of
   // promising that the transfer keeps running behind other apps.
@@ -102,6 +166,43 @@ export function SessionScreen({ client, session, hostName }: SessionScreenProps)
       </div>
 
       <main className="flex-1 px-5 py-4">
+        {awaitingHost ? (
+          <div className="mb-4">
+            <Banner tone="warning" title="Awaiting host approval" live="assertive">
+              <p>
+                The laptop has not approved this device for the current session. Transfers are
+                paused and nothing is lost — resumable uploads continue once the host approves
+                this device again.
+              </p>
+              <button
+                type="button"
+                className="btn-secondary mt-2 w-full"
+                onClick={() => void checkSession()}
+              >
+                Check again
+              </button>
+            </Banner>
+          </div>
+        ) : null}
+
+        {unreachable && !awaitingHost ? (
+          <div className="mb-4">
+            <Banner tone="error" title="Cannot reach the laptop" live="polite">
+              <p>
+                Nothing is lost: keep this page open and check that the laptop is still sharing on
+                the same Wi-Fi network.
+              </p>
+              <button
+                type="button"
+                className="btn-secondary mt-2 w-full"
+                onClick={() => void checkSession()}
+              >
+                Try again
+              </button>
+            </Banner>
+          </div>
+        ) : null}
+
         {backgrounded ? (
           <div className="mb-4">
             <Banner tone="warning" title="This page is in the background">

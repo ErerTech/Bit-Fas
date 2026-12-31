@@ -126,9 +126,15 @@ export function SendTab({
                     {job.name}
                   </p>
                   <p className="text-xs text-ink-500">
-                    {formatBytes(job.transferredBytes)} of {formatBytes(job.sizeBytes)} ·{' '}
-                    {formatSpeed(job.bytesPerSec)}
-                    {job.state === 'uploading' ? ` · ${formatEta(job.etaSeconds)}` : ''}
+                    {job.sizeBytes === 0 ? (
+                      <>Empty file · nothing to send</>
+                    ) : (
+                      <>
+                        {formatBytes(job.transferredBytes)} of {formatBytes(job.sizeBytes)} ·{' '}
+                        {formatSpeed(job.bytesPerSec)}
+                        {job.state === 'uploading' ? ` · ${formatEta(job.etaSeconds)}` : ''}
+                      </>
+                    )}
                   </p>
                 </div>
                 <span
@@ -152,6 +158,7 @@ export function SendTab({
                   total={job.sizeBytes}
                   label={`Uploading ${job.name}`}
                   tone={job.state === 'failed' || job.state === 'declined' ? 'danger' : 'brand'}
+                  completed={job.state === 'done'}
                 />
               </div>
 

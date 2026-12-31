@@ -3,15 +3,15 @@
 ## Commands
 
 ```bash
-cargo test -p bitfast-core          # 102 unit tests, no network, no Tauri
-cargo test -p bitfast-server        # 14 HTTP integration tests on a real socket
+cargo test -p bitfast-core          # 104 unit tests, no network, no Tauri
+cargo test -p bitfast-server        # 23 unit + 15 HTTP integration tests
 cargo test --workspace              # everything, including the Tauri crate's build
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
 
 cd apps/desktop
 npm run typecheck                   # tsc --noEmit over both front-ends and tests
-npm test                            # vitest run: 28 tests
+npm test                            # vitest run: 32 tests
 npm run build                       # desktop bundle + phone bundle
 ```
 
@@ -20,13 +20,13 @@ npm run build                       # desktop bundle + phone bundle
 
 ## What the Rust suites cover
 
-### `bitfast-core` (unit, 102)
+### `bitfast-core` (unit, 104)
 
 | Module | Behaviour under test |
 | --- | --- |
 | `tokens` | pairing code alphabet/length/uniqueness, case and separator insensitivity, TTL expiry, constant-time comparison, token length and non-repetition |
 | `sanitize` | normal names kept, traversal and absolute paths rejected, unsafe characters replaced, trailing dots/spaces stripped, Windows device names escaped, extension-preserving truncation, atomic `create_new` reservation, unique-name suffixes |
-| `chunks` | run-length chunk map: insert/merge, duplicate chunks idempotent, missing-chunk reporting, boundary indices |
+| `chunks` | run-length chunk map: insert/merge, duplicate chunks idempotent, missing-chunk reporting, boundary indices, a zero-byte file has no chunks and rejects every index |
 | `range` | missing header, explicit and open-ended ranges, clamping, suffix ranges, unsatisfiable (`416`), invalid headers ignored, multi-range served whole, whitespace tolerance |
 | `progress` | speed needs two samples, windowed averaging, ETA from measured speed, counter reset, 150 ms throttle |
 | `db` | insert/read-back, chunk map persistence, duplicate ids, resumable lookup keyed by device+size+key, completed uploads not resumable, in-flight uploads marked interrupted after restart, settings round-trip, file-backed reopen |
@@ -34,9 +34,9 @@ npm run build                       # desktop bundle + phone bundle
 | `checksum` | BLAKE3 over a file and over a stream, mismatch detection |
 | `shared` | share/list, id resolution, directories and missing files refused, removal, clear |
 | `session` | pairing requires a valid code, expired code refused, pending device has no access, approval issues a working token, revoke kills the token, deny blocks, stop invalidates everything, refreshing the code invalidates the old one, single-instance sessions, device key/name validation, bounded pending queue, tokens not exposed in views |
-| `uploads` | approval before chunks, auto-accept, completion writes the file and reports a checksum, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
+| `uploads` | approval before chunks, auto-accept, a zero-byte upload completes with the empty BLAKE3 digest and no chunk writes, completion writes the file and reports a checksum, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
 
-### `bitfast-server` (HTTP integration, 14)
+### `bitfast-server` (HTTP integration, 15)
 
 Each test builds a host on an ephemeral port with a temp database and drives it
 through `tower::ServiceExt`, so the real router, middleware and file system are
@@ -56,15 +56,16 @@ exercised:
 12. `stopping_the_session_invalidates_every_token`
 13. `health_and_index_need_no_pairing`
 14. `uploads_of_other_devices_are_invisible`
+15. `a_zero_byte_upload_downloads_as_an_empty_file` (zero-length body, `HEAD` length 0, `416` on every range)
 
-### Front-end (vitest, 28)
+### Front-end (vitest, 32)
 
 | File | Covers |
 | --- | --- |
 | `tests/format.test.ts` | byte/rate/duration formatting, ETA text, "—" when unknown |
-| `tests/api.test.ts` | request header only on state changes, error mapping to `ApiError`, unreachable-host message, non-JSON bodies, encoded download URLs, chunk upload via fetch |
+| `tests/api.test.ts` | request header only on state changes, error mapping to `ApiError`, `410 session_stopped` vs `401 not_paired` classification, unreachable-host message, non-JSON bodies, encoded download URLs, chunk upload via fetch |
 | `tests/device.test.ts` | device key persistence and validation |
-| `tests/uploader.test.ts` | one chunk in flight, pause/resume, resume from `missing_chunks`, retry with backoff, cancel, no duplicate chunks, progress reporting |
+| `tests/uploader.test.ts` | one chunk in flight, pause/resume, resume from `missing_chunks`, retry with backoff, cancel, no duplicate chunks, progress reporting, a zero-byte file completes without a chunk, a mid-upload 410 stops all requests, a mid-upload 401 pauses instead of failing |
 
 ## Manual checks that still need real hardware
 

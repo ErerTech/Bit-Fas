@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Fast signal: the pure-Rust crates. No GTK/WebKit needed, so a compile error
+  # surfaces here in about a minute instead of after the Tauri dependencies.
+  rust-core-and-server:
+    name: Rust — core & server (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Check formatting (whole workspace)
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (core + server only)
+        run: cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+
+      # bitfast-server embeds crates/bitfast-server/mobile-web with include_dir!.
+      # That bundle is committed, so this job needs no Node step; job `frontend`
+      # rebuilds it and fails if the committed copy is stale.
+      - name: Tests (core + server)
+        run: cargo test -p bitfast-core -p bitfast-server -- --nocapture
+
+  frontend:
+    name: Frontend — typecheck, tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build desktop and phone bundles
+        run: npm run build
+
+      # The phone bundle is committed because the Rust server embeds it at
+      # compile time. Fail if it does not match a fresh build of the sources.
+      - name: Committed phone bundle is up to date
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git diff --exit-code -- crates/bitfast-server/mobile-web || {
+            echo "::error::crates/bitfast-server/mobile-web is stale. Run 'npm run build:mobile' in apps/desktop and commit the result.";
+            exit 1;
+          }
+
+      - name: Upload bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: bit-fast-frontend
+          path: |
+            apps/desktop/dist
+            crates/bitfast-server/mobile-web
+          if-no-files-found: error
+          retention-days: 3
+
+  # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
+  # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at
+  # compile time. Jobs do not share files, so this job builds the frontend itself.
+  desktop-check:
+    name: Tauri desktop crate (check + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri v2 Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file pkg-config patchelf \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Build the bundles Tauri embeds
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: cargo check (desktop crate)
+        run: cargo check -p bit-fast --all-targets
+
+      - name: cargo test (desktop crate)
+        run: cargo test -p bit-fast
+
+      - name: Headless host binary builds
+        run: cargo build -p bitfast-server --bin bitfast-dev
