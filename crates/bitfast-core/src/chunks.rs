@@ -344,7 +344,15 @@ mod tests {
     #[test]
     fn corrupt_maps_are_rejected() {
         // Out of range, inverted, garbage and empty entries.
-        for bad in ["0-3", "5-2", "x", "0,,1", "-1", "0-", "99999999999999999999"] {
+        for bad in [
+            "0-3",
+            "5-2",
+            "x",
+            "0,,1",
+            "-1",
+            "0-",
+            "99999999999999999999",
+        ] {
             assert!(
                 ChunkTracker::restore(24 * MIB, 8 * MIB, bad).is_err(),
                 "{bad:?} should not load"

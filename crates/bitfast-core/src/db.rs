@@ -244,9 +244,8 @@ impl Db {
     /// All uploads, newest first (used by the host transfer list).
     pub fn list_uploads(&self, limit: usize) -> Result<Vec<UploadRow>> {
         let conn = self.lock();
-        let mut statement = conn.prepare(
-            "SELECT * FROM uploads ORDER BY created_at_ms DESC, rowid DESC LIMIT ?1",
-        )?;
+        let mut statement =
+            conn.prepare("SELECT * FROM uploads ORDER BY created_at_ms DESC, rowid DESC LIMIT ?1")?;
         let rows = statement
             .query_map(params![to_i64(limit as u64)], map_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -396,7 +395,8 @@ mod tests {
     #[test]
     fn resumable_lookup_matches_device_size_and_key() {
         let db = Db::open_in_memory().unwrap();
-        db.insert_upload(&sample_row("up_1", "interrupted")).unwrap();
+        db.insert_upload(&sample_row("up_1", "interrupted"))
+            .unwrap();
 
         let found = db
             .find_resumable("device-key-1234", 42 * 1024 * 1024, "resume-abc")
@@ -431,14 +431,18 @@ mod tests {
     #[test]
     fn restart_marks_in_flight_uploads_interrupted() {
         let db = Db::open_in_memory().unwrap();
-        db.insert_upload(&sample_row("up_1", "in_progress")).unwrap();
+        db.insert_upload(&sample_row("up_1", "in_progress"))
+            .unwrap();
         db.insert_upload(&sample_row("up_2", "pending_approval"))
             .unwrap();
         db.insert_upload(&sample_row("up_3", "completed")).unwrap();
 
         let changed = db.mark_interrupted().unwrap();
         assert_eq!(changed, 1);
-        assert_eq!(db.get_upload("up_1").unwrap().unwrap().status, "interrupted");
+        assert_eq!(
+            db.get_upload("up_1").unwrap().unwrap().status,
+            "interrupted"
+        );
         assert_eq!(
             db.get_upload("up_2").unwrap().unwrap().status,
             "pending_approval"
@@ -466,7 +470,8 @@ mod tests {
         let path = dir.path().join("bitfast.sqlite");
         {
             let db = Db::open(&path).unwrap();
-            db.insert_upload(&sample_row("up_1", "in_progress")).unwrap();
+            db.insert_upload(&sample_row("up_1", "in_progress"))
+            .unwrap();
         }
         let db = Db::open(&path).unwrap();
         db.mark_interrupted().unwrap();

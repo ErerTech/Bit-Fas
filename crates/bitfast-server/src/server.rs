@@ -174,23 +174,31 @@ impl LanServer {
 
     /// Stop serving, invalidate every token and drop the share list.
     pub async fn stop(self) {
-        if let Some(tx) = self.stop_tx.lock().unwrap_or_else(|err| err.into_inner()).take() {
+        // Each guard is released before the next await: a std::sync::MutexGuard
+        // is not Send, so holding one across an await point makes the whole
+        // future non-Send (the Tauri command that awaits this would not compile).
+        let stop_tx = {
+            let mut guard = self.stop_tx.lock().unwrap_or_else(|err| err.into_inner());
+            guard.take()
+        };
+        if let Some(tx) = stop_tx {
             let _ = tx.send(());
         }
-        if let Some(task) = self
-            .serve_task
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .take()
-        {
+        let serve_task = {
+            let mut guard = self
+                .serve_task
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            guard.take()
+        };
+        if let Some(task) = serve_task {
             let _ = task.await;
         }
-        if let Some(watchdog) = self
-            .watchdog
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .take()
-        {
+        let watchdog = {
+            let mut guard = self.watchdog.lock().unwrap_or_else(|err| err.into_inner());
+            guard.take()
+        };
+        if let Some(watchdog) = watchdog {
             watchdog.abort();
         }
         self.state.inner.session.stop();

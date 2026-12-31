@@ -1,6 +1,6 @@
 //! Desktop-side handle to the running LAN server.
 
-use bitfast_server::{AppState, LanServer, SessionInfo};
+use bitfast_server::{AppState, LanServer};
 use tokio::sync::Mutex;
 
 /// Tauri managed state: at most one running session.

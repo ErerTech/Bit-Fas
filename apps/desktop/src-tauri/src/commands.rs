@@ -267,7 +267,8 @@ pub async fn open_incoming_folder(state: State<'_, HostState>) -> Result<(), Str
 /// Reveal a folder in the platform file manager.
 fn open_path(path: &Path) -> Result<(), String> {
     if !path.exists() {
-        std::fs::create_dir_all(path).map_err(|err| format!("could not create the folder: {err}"))?;
+        std::fs::create_dir_all(path)
+            .map_err(|err| format!("could not create the folder: {err}"))?;
     }
 
     #[cfg(target_os = "macos")]

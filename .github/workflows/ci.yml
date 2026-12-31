@@ -56,7 +56,7 @@ jobs:
         run: |
           for log in "$RUNNER_TEMP/fmt.log" "$RUNNER_TEMP/rust.log"; do
             [ -f "$log" ] || continue
-            joined=$(head -c 4000 "$log" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            joined=$(head -c 20000 "$log" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
             [ -n "$joined" ] && echo "::warning::$log: $joined"
           done
           exit 0
