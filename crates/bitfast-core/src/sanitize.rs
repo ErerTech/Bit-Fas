@@ -50,7 +50,7 @@ pub fn sanitize_filename(raw: &str) -> Result<String> {
     // some filesystems, which would let two names collide.
     let cleaned = cleaned.trim_matches(|c: char| c == ' ').to_string();
     let cleaned = cleaned
-        .trim_end_matches(|c: char| c == '.' || c == ' ')
+        .trim_end_matches(['.', ' '])
         .to_string();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         return Err(CoreError::InvalidName(
