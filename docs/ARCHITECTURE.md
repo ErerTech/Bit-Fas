@@ -1,0 +1,142 @@
+# Architecture
+
+## Layers
+
+```
+┌──────────────────────────────┐        ┌──────────────────────────────┐
+│ apps/desktop (Tauri window)  │        │ phone browser (mobile client)│
+│ React + TS                   │        │ React + TS, served by the    │
+│  src/            host UI     │        │ server, same origin          │
+│  src-tauri/      commands    │        │  mobile/                     │
+└──────────────┬───────────────┘        └───────────────┬──────────────┘
+               │ Tauri IPC (JSON: ids,            HTTP  │ same-origin fetch
+               │ paths, settings, progress)             │ + cookies
+               ▼                                        ▼
+      ┌────────────────────────────────────────────────────────┐
+      │ crates/bitfast-server — axum router, auth, QR, assets  │
+      │  routes/{client,health,session,pair,files,uploads}     │
+      └───────────────────────┬────────────────────────────────┘
+                              ▼
+      ┌────────────────────────────────────────────────────────┐
+      │ crates/bitfast-core — protocol logic, no HTTP types    │
+      │  session  shared  uploads  chunks  db  checksum        │
+      │  sanitize  range  progress  tokens  fsutil  events     │
+      └────────────────────────────────────────────────────────┘
+```
+
+`bitfast-core` never imports `axum`, and `bitfast-server` never contains
+transfer logic. That split is what lets the core suite run 102 tests without a
+socket.
+
+## The one rule that shapes everything
+
+**File bytes never cross the Tauri IPC boundary.** The host window can only say
+"these paths are shared", "approve this device", "cancel that upload". Rust
+reads files from disk, streams them into the network, and writes received bytes
+straight into their staging file. The window receives JSON snapshots of ids,
+names, sizes and measured rates.
+
+Consequences:
+
+- No Base64, no whole-file buffer, no array of chunks in JavaScript.
+- Uploads: the browser holds at most one chunk (`File.slice`, 8 MiB) at a time.
+- Downloads: the server seeks to the offset and copies in 64 KiB frames.
+- Received files are never copied twice: one staging file, then a rename.
+
+## Upload lifecycle
+
+```
+POST /api/v1/uploads  ─▶ pending_approval           (auto_accept: accepted)
+        │ host approves         │ host declines
+        ▼                       ▼
+      accepted               declined
+        │ PUT chunk 0..n-1
+        ▼
+    in_progress ──pause──▶ (client stops; host keeps completed map)
+        │                       │ PUT resumes at first missing index
+        │ all chunks present    ▼
+        ▼                    in_progress
+   verify size + BLAKE3
+        │              │ mismatch
+        ▼              ▼
+    completed        failed   (staging file kept for a retry)
+        │
+        └─ rename into the incoming folder, never overwriting
+```
+
+State is persisted in SQLite (`uploads`, `upload_chunks`, `sessions`), so a host
+restart can offer the same upload for resume. A `.part` file that has no
+matching completed-upload row is never exposed as a finished file.
+
+### Resume representation
+
+Each upload stores its chunk map as sorted runs (`start..=end`) rather than a
+row per chunk. An 8 GiB file is 1 024 chunks; a mostly-complete upload is a
+handful of runs either way, so the metadata stays small no matter how often the
+phone pauses. The phone asks for `missing_chunks` and sends only those, with no
+overlapping requests: the engine sends one chunk at a time and waits for it.
+
+### Safe writes
+
+Chunks arrive as raw bodies with a strict size check (all chunks are exactly
+`chunk_size` except the last). The write is positioned at `index * chunk_size`
+into the staging file, and the chunk row is committed only after the bytes hit
+the file — so a crash can lose a tail of bytes but never marks an incomplete
+chunk as complete.
+
+## Download path
+
+1. The phone lists `/api/v1/files` (id, name, size, mime only).
+2. It downloads `/api/v1/files/<id>`; the browser handles retries.
+3. The server answers `HEAD` with the exact size and `Accept-Ranges: bytes`, and
+   `GET` with `200`, or `206` for a single range (`416` when unsatisfiable,
+   full body for multi-range and malformed headers).
+4. Each response streams the file in 64 KiB frames, so memory stays constant.
+5. Progress is throttled to one event per 150 ms per transfer.
+
+## Events
+
+`bitfast-core::events::HostEvent` is the single vocabulary. The server publishes
+into a `tokio::sync::broadcast` bus; the Tauri bridge forwards each event to the
+window as `bitfast://event`; the React app reduces them into its snapshot.
+
+| Event | Payload |
+| --- | --- |
+| `SessionStarted` / `SessionStopped` / `SessionExpired` | session id, addresses |
+| `PairingCodeRefreshed` | expiry |
+| `DevicePending` / `DeviceApproved` / `DeviceDenied` / `DeviceRevoked` | device view |
+| `SharedFilesChanged` | — |
+| `UploadPending` / `UploadAccepted` / `UploadDeclined` / `UploadCancelled` | upload view |
+| `UploadProgress` | `transferred_bytes`, `total_bytes`, `bytes_per_sec`, `eta_seconds` |
+| `UploadCompleted` / `UploadFailed` | upload view, checksum |
+
+Progress deliberately carries measured numbers only. Speeds are a short-window
+average, ETA is derived from the current window, and both go to `null` when
+there is not enough information — the UI shows "—" rather than inventing a value.
+
+## Front-end structure
+
+- `src/lib/api.ts` — the only HTTP binding. Same origin, no configurable base
+  URL, no CDN.
+- `src/lib/uploader.ts` — the engine: one chunk in flight, ≤2 retries with
+  backoff, resume from `missing_chunks`, `pause()`/`resume()`/`cancel()`.
+- `src/lib/desktop.ts` — the Tauri bridge; the only place that calls `invoke`.
+- `mobile/` — pairing screen, session screen with Receive/Send tabs, progress
+  bars, banners for stalls and background pauses.
+- `src/desktop/` — host window: setup, security notice, active session,
+  device approvals, shared files, transfer list.
+
+Both front-ends share `src/lib` and `src/styles.css`; they differ only in their
+entry point and root component.
+
+## Threading
+
+- Tokio multi-thread runtime; axum runs on it.
+- Blocking file I/O (open, seek, write, hash) is kept off the async workers
+  where it can block for long, using the blocking pool for hashing and
+  positioned writes.
+- The event bus is lock-free for readers; the session/device maps sit behind a
+  `Mutex` held only for short mutations.
+- The Tauri command layer owns one `Mutex<Option<LanServer>>`: at most one
+  session per app instance, and stopping it takes the server out and awaits its
+  shutdown.

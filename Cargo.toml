@@ -1,0 +1,60 @@
+[workspace]
+members = [
+  "crates/bitfast-core",
+  "crates/bitfast-server",
+  "apps/desktop/src-tauri",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+authors = ["Bit-Fast contributors"]
+repository = "https://github.com/ErerTech/Bit-Fas"
+
+[workspace.dependencies]
+# Core
+bitfast-core = { path = "crates/bitfast-core" }
+bitfast-server = { path = "crates/bitfast-server" }
+
+# Async runtime / networking
+tokio = { version = "1.38", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "sync",
+  "time",
+  "signal",
+] ] }
+axum = { version = "0.7.9" }
+tower = { version = "0.4.13", features = ["util"] }
+bytes = "1.6"
+futures-util = { version = "0.3.30", default-features = false, features = ["std"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Storage / hashing / crypto-ish primitives
+rusqlite = { version = "0.31", features = ["bundled"] }
+blake3 = "1.5"
+rand = "0.8"
+
+# Misc
+thiserror = "1.0"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+dirs = "5.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Dev
+tempfile = "3.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
