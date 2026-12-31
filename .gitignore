@@ -1,0 +1,32 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node
+node_modules/
+apps/desktop/dist/
+npm-debug.log*
+.vite/
+
+# Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Local runtime state
+*.part
+*.bitfast-partial/
+Bit-Fast/
+.bitfast/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# NOTE: crates/bitfast-server/mobile-web/ is intentionally committed.
+# It holds the built phone client, which the Rust server embeds with
+# include_dir!. Regenerate it with `npm run build:mobile` in apps/desktop.

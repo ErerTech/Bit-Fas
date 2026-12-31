@@ -1,0 +1,26 @@
+[package]
+name = "bit-fast"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bit-Fast desktop host: local network file transfer between a laptop and phones"
+repository.workspace = true
+
+[[bin]]
+name = "bit-fast"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bitfast-core = { workspace = true }
+bitfast-server = { workspace = true }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

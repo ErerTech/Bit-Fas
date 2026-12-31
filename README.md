@@ -1,1 +1,321 @@
-# Bit-Fas
+# Bit-Fast
+
+Move files directly between your laptop and the phones on the same Wi-Fi.
+The laptop is the host: it shows a QR code, the phone opens a web page, and the
+two of them transfer bytes over the local network. No account, no cloud, no
+upload to a third party, no phone app to install.
+
+```
+   phone browser  ──────  http://192.168.1.24:47823  ──────  laptop
+   (Chrome/Safari)          local network only              (Tauri + Rust)
+        │                                                      │
+        ├── scans QR → asks to pair ─────────────────────────▶ host approves
+        ├── downloads shared files  ◀────────  Range/HEAD streaming
+        └── uploads files in 8 MiB chunks ─────▶  verified, atomically renamed
+```
+
+**Status: 0.1.0, first release.** Read [Verification status](#verification-status)
+before you rely on it — it says exactly what was executed and what was not.
+
+---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Build and run](#build-and-run)
+- [Using Bit-Fast](#using-bit-fast)
+- [QR pairing guide](#qr-pairing-guide)
+- [Security model in one page](#security-model-in-one-page)
+- [iPhone and browser background limits](#iphone-and-browser-background-limits)
+- [Firewall and Wi-Fi troubleshooting](#firewall-and-wi-fi-troubleshooting)
+- [Benchmarking](#benchmarking)
+- [Tests](#tests)
+- [Verification status](#verification-status)
+- [Project layout](#project-layout)
+- [Not in this release](#not-in-this-release)
+- [License](#license)
+
+---
+
+## What it does
+
+| Feature | Behaviour |
+| --- | --- |
+| Host a session | Pick one private LAN address and a port (default `47823`), start sharing, stop any time. Stopping drops every pairing code, token and approval immediately. |
+| Pair a phone | QR code containing the local URL plus a random 12-character code, or type the address and code by hand. The code expires after 300 s and can be reissued. |
+| Approve devices | A phone that pairs appears in the host window with its name and platform. It gets nothing until you approve it, and you choose whether it may download, upload, or both. |
+| Download files | You add files (file picker or drag-and-drop), the phone lists them with name and size, and downloads them with `HEAD` and range support so a dropped download resumes where it stopped. |
+| Upload files | The phone picks files, announces name and size, waits for your approval (or auto-accepts if you turned that on), then sends 8 MiB chunks that are written straight into a staging file. |
+| Progress | Live bytes, speed and ETA on both sides, sampled every 150 ms by the host. |
+| Pause / cancel | The phone can pause and resume, cancel, and resume again after a reload, a browser restart or a host restart. You can decline, cancel or revoke at any time. |
+| Integrity | The finished upload is checked for exact size and BLAKE3 checksum, then renamed into place. Downloads are in place from the start, so nothing is copied twice. |
+| Safe handling | Names are sanitised, path traversal is blocked, existing files are never overwritten, and only files you explicitly shared are reachable. |
+
+## Requirements
+
+- **Rust 1.77+** with `cargo` (the Tauri build also needs the platform webview
+  prerequisites: `webkit2gtk-4.1` and `libayatana-appindicator` on Linux,
+  Xcode command line tools on macOS, WebView2 on Windows).
+- **Node.js 20+** with npm (only to build the two front-ends).
+- Laptop and phone on the **same Wi-Fi/LAN**, with client isolation disabled.
+- A modern browser on the phone: Chrome/Edge/Firefox, or Safari 15+ on iOS.
+
+## Build and run
+
+### 1. Install the front-end toolchain once
+
+```bash
+cd apps/desktop
+npm ci                 # or: npm install
+npm run build:mobile   # writes crates/bitfast-server/mobile-web/ — required, see note
+cd ../..
+```
+
+> **Order matters.** The phone client is embedded into the Rust binary at
+> compile time (`include_dir!`), so `npm run build:mobile` must run **before**
+> `cargo build` / `npm run tauri build`. Re-run it whenever you change
+> `apps/desktop/mobile/`.
+
+### 2. Run the headless host (fastest way to try it)
+
+```bash
+cargo run -p bitfast-server --bin bitfast-dev -- --share ~/Pictures/holiday.jpg
+```
+
+The terminal prints the pairing code and the addresses it is listening on, and
+accepts these commands:
+
+```
+devices                 list paired devices, their state and permissions
+approve <id>            let a pending device in (upload and download)
+deny <id>               reject a pending device
+revoke <id>             withdraw access from an approved device
+uploads                 list uploads and their state
+accept <id> / decline <id> / cancel <id>
+share <path>            add another file to share
+newcode                 issue a fresh pairing code
+status                  addresses, code expiry, counters
+stop / quit
+```
+
+Useful flags: `--bind <ip>`, `--port <n>`, `--host-name <name>`,
+`--incoming <dir>`, `--db <file>`, `--auto-accept`, `--ephemeral` (temporary
+database, removed on exit).
+
+### 3. Run the desktop app
+
+```bash
+cd apps/desktop
+npm run tauri dev      # development window with hot reload
+npm run tauri build    # release bundle: .deb/.AppImage, .dmg/.app, .msi
+```
+
+The desktop app is a thin shell: it sends paths, ids and settings to Rust and
+receives progress snapshots. File bytes never travel over the Tauri IPC.
+
+### 4. Regenerate icons (only when the artwork changes)
+
+```bash
+python3 scripts/make-icons.py     # needs Pillow
+```
+
+## Using Bit-Fast
+
+1. **Start a session.** Choose the network address the phone can reach (the
+   window lists your private addresses and marks the one it thinks is the Wi-Fi
+   one). Optionally change the port, the host name and the folder where received
+   files land (`~/Bit-Fast/Incoming` by default).
+2. **Share files.** *Add files…* or drag files onto the window. Removing a file
+   from the list stops it being downloadable immediately.
+3. **Pair a phone.** Scan the QR with the phone camera, or open the printed
+   address in the phone browser and type the 6-group pairing code.
+4. **Approve the device** in the host window. Pick *download only*, *upload
+   only*, or both.
+5. **Transfer.** On the phone, *Receive* lists your shared files — tapping one
+   downloads it. *Send* picks files from the phone and shows their progress;
+   pause and resume are always available.
+6. **Stop** when you are done. Every device is disconnected and every token is
+   invalidated.
+
+Received files are written to the incoming folder, in a hidden
+`.bitfast-partial/` staging area until they are complete and verified, then
+renamed to their final name (with ` (2)` style suffixes if a file with that name
+already exists — nothing is ever overwritten).
+
+## QR pairing guide
+
+- The QR encodes `http://<private-ip>:<port>/#p=<code>`. The pairing code lives
+  in the URL fragment, so it is not sent in the HTTP request line or in any
+  `Referer` header — the page reads it locally and posts it once.
+- The code is 12 characters from an unambiguous alphabet (no `O/0`, `I/1`), is
+  valid for **300 seconds**, and only works for the session that issued it.
+- **The host must approve.** Scanning alone grants nothing: the phone shows
+  "waiting for the laptop to approve this device" until you press *Approve*.
+- Reloading the phone page after approval keeps working — the browser holds a
+  device cookie whose value is only meaningful while that session runs.
+- *New code* invalidates the old one immediately (for example if the QR was
+  photographed by someone else).
+- Do **not** use `127.0.0.1` or `localhost` in the address you give the phone;
+  the window refuses to bind to `0.0.0.0` for the same reason, and points out
+  that a loopback address is unreachable from another device.
+
+## Security model in one page
+
+Full detail: [docs/SECURITY.md](docs/SECURITY.md).
+
+- **Plain HTTP, trusted network only.** Traffic is not encrypted. Anyone who can
+  observe your Wi-Fi can read the bytes, and anyone who reaches the port and has
+  the pairing code plus your approval can connect. Bit-Fast says so in the host
+  window and on the phone page — and it does not pretend otherwise, because
+  self-signed TLS in a browser means a scary interstitial for every user.
+- **No port forwarding, no UPnP, no NAT traversal.** The server binds one
+  private address, on the LAN only. Do not expose it to the internet.
+- **Short-lived pairing, explicit approval, instant invalidation.** Random
+  32-byte device tokens (stored only as BLAKE3 fingerprints), CSRF-style request
+  header plus origin checking, per-IP rate limiting on pairing, and full
+  teardown on stop, code refresh, or expiry.
+- **No filesystem access for the phone.** The API only knows the ids of files
+  you shared and of that device's own uploads. Names are sanitised; traversal
+  (`..`, absolute paths, control characters, reserved Windows names) is
+  rejected; received files never overwrite anything.
+- **No cloud, no telemetry, no external JS.** The phone page is served from the
+  laptop and has no third-party script, font, CDN or analytics request.
+  Logs contain ids and byte counts, never tokens, file contents or full paths.
+
+## iPhone and browser background limits
+
+iOS suspends JavaScript in a background tab, and Safari can drop a hanging
+request when it decides the page is idle. Android Chrome is friendlier but also
+throttles background tabs. Bit-Fast therefore assumes **the phone page stays in
+the foreground** while a transfer runs:
+
+- Keeping the screen on and the page visible is the only reliable way to
+  transfer large files on iPhone. If you lock the screen or switch apps, expect
+  the transfer to stall.
+- **Pause is explicit, resume is reliable.** If a transfer stalls or you pause
+  it, the phone keeps the completed-chunk map from the host. *Resume* continues
+  from the first missing chunk — it never re-sends chunks the host already has,
+  and a `.part` staging file means a partial upload is never mistaken for a
+  finished one.
+- A page reload, a browser restart, or a restart of the host all keep the
+  session resumable, provided the session is still running on the host. After a
+  host restart the phone re-pairs (the QR code is still valid) and the
+  interrupted upload is offered for resume in the phone's *Send* list.
+- Background uploading in a native iOS app is out of scope for this release
+  ([docs/FUTURE_WORK.md](docs/FUTURE_WORK.md)).
+
+## Firewall and Wi-Fi troubleshooting
+
+| Symptom | Likely cause | What to do |
+| --- | --- | --- |
+| Phone shows "Cannot reach the laptop" | Host firewall blocks the port | Allow the app (or `bitfast-dev`) on the **private/local** network profile. Linux: `sudo ufw allow 47823/tcp`. macOS: allow the app when prompted in *Privacy & Security → Firewall*, or add it in *Firewall Options*. Windows: allow the app on *Private networks* in the Defender Firewall prompt. |
+| QR opens but the page never loads | Phone and laptop on different networks (e.g. phone on cellular, laptop on Wi-Fi) | Join the same SSID. Turn off mobile data on the phone if your carrier uses a private DNS/VPN that pulls it off-LAN. |
+| Page loads, pairing says "unknown network address" | You are using the wrong address (VPN, VM, Docker bridge, or loopback) | Pick the address in the host window that belongs to your Wi-Fi adapter (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`). Disconnect VPNs that claim the default route. |
+| Guest Wi-Fi / "client isolation" | The AP blocks device-to-device traffic | Use a network without client isolation, or the laptop's own hotspot. |
+| Works, then dies after a few minutes | Session expired (12 h cap) or the code expired (300 s) | Press *New code* and re-pair; the transfer itself is resumable. |
+| Phone upload stalls when the screen locks | iOS/Android background throttling | Keep the page in the foreground; resume when you come back. |
+| Very slow transfers | Wi-Fi band, channel, or storage limits | See [Benchmarking](#benchmarking) and measure rather than guess. |
+| Port already in use | Another process on `47823` | Change the port in the start screen (or `--port` for the CLI). |
+
+Diagnostics that do not leak secrets:
+
+```bash
+curl -s http://<ip>:47823/health                 # {"ok":true,...}
+curl -sI http://<ip>:47823/                        # should be 200 text/html
+ss -ltnp | grep 47823                             # is it listening, and on which address
+BITFAST_LOG=debug cargo run -p bitfast-server --bin bitfast-dev -- ...   # verbose host log
+```
+
+## Benchmarking
+
+Bit-Fast makes **no performance promises**. Wi-Fi is the bottleneck long before
+this code is, and the storage in a laptop varies by orders of magnitude. Measure
+your own hardware:
+
+```bash
+# storage floor: sequential write to the incoming folder
+dd if=/dev/zero of=~/Bit-Fast/Incoming/bench.bin bs=8M count=256 oflag=direct status=progress
+
+# host throughput on loopback (upper bound, no Wi-Fi involved)
+time curl -s -o /dev/null http://127.0.0.1:47823/api/v1/files/<id>   # after pairing
+```
+
+Then repeat the same transfer from the phone and compare. See
+[docs/BENCHMARKING.md](docs/BENCHMARKING.md) for a repeatable procedure, the
+numbers to record, and a template for reporting results. Rules of thumb:
+a 5 GHz band with a clean channel is much faster than 2.4 GHz; a USB 2.0 stick
+or a spinning disk caps uploads well below the network; large single files
+outperform many small ones.
+
+## Tests
+
+```bash
+# Rust: 102 unit tests in bitfast-core, 14 HTTP integration tests in bitfast-server
+cargo test -p bitfast-core -p bitfast-server
+cargo fmt --all -- --check
+cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+
+# Front-end: type check, then 28 unit tests
+cd apps/desktop
+npm run typecheck
+npm test
+```
+
+What the tests cover (mapped to the requirements): pairing-code expiry and
+reuse, unapproved/cookie-forged access, per-device permissions, filename and
+path sanitisation, chunk index/size boundaries, duplicate chunks, partial and
+interrupted writes, resume state across a host restart, upload completion with
+size and BLAKE3 verification, `Range`/`HEAD` downloads including invalid ranges,
+session stop invalidating every token, and CSRF/origin checks.
+
+[docs/TESTING.md](docs/TESTING.md) lists each test and the manual checks that
+still need a real phone.
+
+## Verification status
+
+Honest summary of what was executed where, for this commit:
+
+| Area | Status |
+| --- | --- |
+| `bitfast-core`, `bitfast-server`, Tauri crate | Written and reviewed, **not compiled here** — the build environment had no Rust toolchain and no access to crates.io. Syntax was checked with a Rust parser; `cargo build`/`test`/`clippy`/`fmt` must be run on your machine. |
+| Rust test suites | 102 unit + 14 integration tests exist; **not executed** for the same reason. |
+| Front-end type check | `tsc --noEmit` — passed. |
+| Front-end unit tests | `vitest run` — 28/28 passed. |
+| Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; the phone bundle is embedded in `crates/bitfast-server/mobile-web/`. |
+| Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
+| Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
+
+## Project layout
+
+```
+crates/bitfast-core/        protocol-independent logic
+  sanitize, tokens, chunks, range, progress, fsutil, checksum
+  shared, session, db (SQLite), uploads, events, error
+crates/bitfast-server/      axum HTTP server + embedded phone client
+  net, qr, assets, auth, state, server, paths, routes/*
+  src/bin/bitfast-dev.rs    headless host with a terminal control loop
+  mobile-web/               built phone client (generated by npm run build:mobile)
+apps/desktop/               Tauri v2 + React host window
+  src/                      host UI (setup, devices, shared files, transfers)
+  mobile/                   the page served to phones
+  src-tauri/                Rust commands bridging the UI and the server
+  tests/                    vitest suites
+tools/dev-harness/          mock backend for UI work (not the product)
+docs/                       architecture, security, testing, benchmarking, roadmap
+scripts/make-icons.py       icon generation
+```
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Not in this release
+
+Documented as future work, not stubbed: native Flutter apps, Android TV /
+Smart TV clients, folder sync, QUIC transport, automatic device discovery
+(mDNS), zero-copy/`sendfile` paths, resumable downloads driven from the phone
+UI beyond the browser's own resume, TLS/HTTPS mode, and background transfers in
+a native iOS/Android client. See [docs/FUTURE_WORK.md](docs/FUTURE_WORK.md).
+
+## License
+
+MIT.

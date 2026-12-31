@@ -1,0 +1,103 @@
+# Testing
+
+## Commands
+
+```bash
+cargo test -p bitfast-core          # 102 unit tests, no network, no Tauri
+cargo test -p bitfast-server        # 14 HTTP integration tests on a real socket
+cargo test --workspace              # everything, including the Tauri crate's build
+cargo fmt --all -- --check
+cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+
+cd apps/desktop
+npm run typecheck                   # tsc --noEmit over both front-ends and tests
+npm test                            # vitest run: 28 tests
+npm run build                       # desktop bundle + phone bundle
+```
+
+> The phone bundle must exist before `cargo build` compiles `bitfast-server`,
+> because it is embedded with `include_dir!`. Run `npm run build:mobile` first.
+
+## What the Rust suites cover
+
+### `bitfast-core` (unit, 102)
+
+| Module | Behaviour under test |
+| --- | --- |
+| `tokens` | pairing code alphabet/length/uniqueness, case and separator insensitivity, TTL expiry, constant-time comparison, token length and non-repetition |
+| `sanitize` | normal names kept, traversal and absolute paths rejected, unsafe characters replaced, trailing dots/spaces stripped, Windows device names escaped, extension-preserving truncation, atomic `create_new` reservation, unique-name suffixes |
+| `chunks` | run-length chunk map: insert/merge, duplicate chunks idempotent, missing-chunk reporting, boundary indices |
+| `range` | missing header, explicit and open-ended ranges, clamping, suffix ranges, unsatisfiable (`416`), invalid headers ignored, multi-range served whole, whitespace tolerance |
+| `progress` | speed needs two samples, windowed averaging, ETA from measured speed, counter reset, 150 ms throttle |
+| `db` | insert/read-back, chunk map persistence, duplicate ids, resumable lookup keyed by device+size+key, completed uploads not resumable, in-flight uploads marked interrupted after restart, settings round-trip, file-backed reopen |
+| `fsutil` | positioned writes without shifting, duplicate writes idempotent, staging file never reused, parent directories created |
+| `checksum` | BLAKE3 over a file and over a stream, mismatch detection |
+| `shared` | share/list, id resolution, directories and missing files refused, removal, clear |
+| `session` | pairing requires a valid code, expired code refused, pending device has no access, approval issues a working token, revoke kills the token, deny blocks, stop invalidates everything, refreshing the code invalidates the old one, single-instance sessions, device key/name validation, bounded pending queue, tokens not exposed in views |
+| `uploads` | approval before chunks, auto-accept, completion writes the file and reports a checksum, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
+
+### `bitfast-server` (HTTP integration, 14)
+
+Each test builds a host on an ephemeral port with a temp database and drives it
+through `tower::ServiceExt`, so the real router, middleware and file system are
+exercised:
+
+1. `pairing_requires_approval_before_any_api_access`
+2. `a_wrong_pairing_code_is_rejected`
+3. `an_expired_pairing_code_is_rejected`
+4. `a_guessed_device_cookie_is_rejected`
+5. `state_changing_requests_need_the_request_header`
+6. `cross_origin_state_changes_are_rejected`
+7. `uploads_can_be_refused_per_device`
+8. `shared_files_download_with_ranges`
+9. `upload_round_trip_verifies_the_checksum`
+10. `wrong_chunk_sizes_and_indices_are_rejected`
+11. `interrupted_uploads_resume_after_a_host_restart`
+12. `stopping_the_session_invalidates_every_token`
+13. `health_and_index_need_no_pairing`
+14. `uploads_of_other_devices_are_invisible`
+
+### Front-end (vitest, 28)
+
+| File | Covers |
+| --- | --- |
+| `tests/format.test.ts` | byte/rate/duration formatting, ETA text, "—" when unknown |
+| `tests/api.test.ts` | request header only on state changes, error mapping to `ApiError`, unreachable-host message, non-JSON bodies, encoded download URLs, chunk upload via fetch |
+| `tests/device.test.ts` | device key persistence and validation |
+| `tests/uploader.test.ts` | one chunk in flight, pause/resume, resume from `missing_chunks`, retry with backoff, cancel, no duplicate chunks, progress reporting |
+
+## Manual checks that still need real hardware
+
+These cannot be automated here (no Rust toolchain, no phone, no Wi-Fi in the
+build environment) and must be run before calling a release good:
+
+- [ ] Start the host on a private address; the QR renders and the printed URL
+      opens on an Android phone (Chrome) and an iPhone (Safari).
+- [ ] Pairing shows "waiting for approval" until *Approve* is pressed; a denied
+      device is locked out; *Revoke* cuts an approved device off mid-session.
+- [ ] Multi-GB upload from the phone: watch host memory stay flat (Activity
+      Monitor / `ps -o rss=`) — it should not grow with file size.
+- [ ] Pause mid-upload, resume: the byte counter continues from where it stopped
+      and the host's completed-chunk count does not go backwards.
+- [ ] Kill the host app during an upload, restart it, share the same file again:
+      the phone offers to resume and only the missing chunks are sent.
+- [ ] Download a large shared file, interrupt the transfer (airplane mode), turn
+      Wi-Fi back on and resume from the browser's download list.
+- [ ] Lock the iPhone during a transfer and confirm the documented behaviour:
+      the transfer stalls, and resuming works after unlocking.
+- [ ] Stop the session and confirm the phone's next request fails with a clear
+      "session stopped" message rather than hanging.
+- [ ] Try a filename with `../`, a reserved Windows name, an emoji and a 300
+      character name; confirm the received file name is safe and readable.
+- [ ] Two phones at the same time: one cannot see or resume the other's uploads.
+
+## Known gaps in this round
+
+- The Rust suites were **written and syntax-checked but not executed** in the
+  environment where this release was assembled (no `cargo`, no crates.io). The
+  first thing to run on a real machine is `cargo test -p bitfast-core -p bitfast-server`.
+- No end-to-end browser automation: `tools/dev-harness/server.mjs` exercises the
+  phone client against a mock backend, which validates the UI and the HTTP
+  shapes but not the Rust implementation.
+- No soak test yet (hours-long session, many devices). The session cap is 12 h
+  and the device cap is 32; neither has been observed under load.
