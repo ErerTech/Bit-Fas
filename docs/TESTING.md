@@ -69,8 +69,9 @@ exercised:
 
 ## Manual checks that still need real hardware
 
-These cannot be automated here (no Rust toolchain, no phone, no Wi-Fi in the
-build environment) and must be run before calling a release good:
+The Rust suites above run in CI on Linux. The checks below cannot be automated
+(no phone, no Wi-Fi, no second machine) and must be run before calling a release
+good:
 
 - [ ] Start the host on a private address; the QR renders and the printed URL
       opens on an Android phone (Chrome) and an iPhone (Safari).

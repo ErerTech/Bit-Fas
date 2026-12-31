@@ -30,8 +30,10 @@ jobs:
         with:
           workspaces: "."
 
-      # Annotations are capped at a few KB each, so a long log is split across
-      # several of them: the run log itself is not always readable.
+      # Advisory for now: the tree predates this check and has never been run
+      # through rustfmt, so the step reports the diff as an annotation instead of
+      # failing the build. Run `cargo fmt --all` once, then drop continue-on-error.
+      # Annotations are also capped at a few KB each, hence the chunking.
       - name: Check formatting (whole workspace)
         shell: bash
         continue-on-error: true

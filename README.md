@@ -257,7 +257,7 @@ cargo test -p bitfast-core -p bitfast-server
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
 
-# Front-end: type check, then 28 unit tests
+# Front-end: type check, then 32 unit tests
 cd apps/desktop
 npm run typecheck
 npm test
@@ -280,11 +280,12 @@ Honest summary of what was executed where, for this commit:
 
 | Area | Status |
 | --- | --- |
-| `bitfast-core`, `bitfast-server`, Tauri crate | Written and reviewed, **not compiled here** — the build environment had no Rust toolchain and no access to crates.io. Syntax was checked with a Rust parser; `cargo build`/`test`/`clippy`/`fmt` must be run on your machine. |
-| Rust test suites | 104 core unit, 23 server unit and 15 HTTP integration tests exist; **not executed** for the same reason. |
-| Front-end type check | `tsc --noEmit` — passed. |
-| Front-end unit tests | `vitest run` — 32/32 passed. |
-| Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; the phone bundle is embedded in `crates/bitfast-server/mobile-web/`. |
+| Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. Green. macOS and Windows builds are **not** covered. |
+| Rust test suites | 104 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — all passing in CI. |
+| Front-end type check | `tsc --noEmit` — passed locally and in CI. |
+| Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
+| Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
+| Formatting | The tree has never been reformatted: `cargo fmt --all -- --check` reports a diff and CI surfaces it as an annotation without failing. Run `cargo fmt --all` once, then make that check blocking. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
 
