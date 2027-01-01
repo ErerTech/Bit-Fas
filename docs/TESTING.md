@@ -18,10 +18,11 @@ npm run build                       # desktop bundle + phone bundle
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
 > because it is embedded with `include_dir!`. Run `npm run build:mobile` first.
 
-CI runs the same Rust suites on `windows-latest` as well: the finalization path
-differs per platform (a Windows rename refuses to replace an existing file), so
-file-install behaviour is only trustworthy once that job passes. The Tauri crate
-is built on Ubuntu only - it needs WebKit/GTK and a real window.
+CI runs the same Rust suites on `windows-latest` as well, because the
+finalization path differs per platform (a Windows rename refuses to replace an
+existing file); both the Linux and the Windows job pass. The Tauri crate is built
+on Ubuntu only - it needs WebKit/GTK and a real window - so a Windows desktop
+build is not covered.
 
 ## What the Rust suites cover
 

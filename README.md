@@ -286,12 +286,12 @@ Honest summary of what was executed where, for this commit:
 | Area | Status |
 | --- | --- |
 | Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. macOS builds and the Tauri window are **not** covered. |
-| Rust tests on Windows | CI runs `cargo test -p bitfast-core -p bitfast-server` and builds `bitfast-dev` on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there. |
+| Rust tests on Windows | `cargo test -p bitfast-core -p bitfast-server` (108 core unit + 23 server unit + 15 HTTP integration) and `cargo build -p bitfast-server --bin bitfast-dev` pass on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there, so a Windows *desktop app* is still unverified. |
 | Rust test suites | 108 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — run on Linux and on Windows in CI. |
 | Front-end type check | `tsc --noEmit` — passed locally and in CI. |
 | Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
 | Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
-| Formatting | The tree is rustfmt-clean and CI is **blocking** on `cargo fmt --all -- --check`. Note that the formatter itself was run through the rustfmt wasm port (`@dprint/rustfmt`) in the authoring environment, which has no Rust toolchain; the blocking check in CI is the authority. |
+| Formatting | The tree is rustfmt-clean and CI is **blocking** on `cargo fmt --all -- --check` (passing). Note that the formatter itself was run through the rustfmt wasm port (`@dprint/rustfmt`) in the authoring environment, which has no Rust toolchain; the blocking check in CI is the authority. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
 
