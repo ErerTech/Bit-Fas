@@ -30,10 +30,7 @@ fn document_headers() -> [(header::HeaderName, &'static str); 5] {
     [
         (header::CONTENT_TYPE, HTML),
         (header::CACHE_CONTROL, "no-store"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            CSP,
-        ),
+        (header::CONTENT_SECURITY_POLICY, CSP),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ]

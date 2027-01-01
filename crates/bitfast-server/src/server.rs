@@ -222,12 +222,14 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
     let state = prepare_state(&config)?;
 
     let requested = SocketAddr::new(config.bind_ip, config.port);
-    let listener = tokio::net::TcpListener::bind(requested).await.map_err(|err| {
-        CoreError::Other(format!(
+    let listener = tokio::net::TcpListener::bind(requested)
+        .await
+        .map_err(|err| {
+            CoreError::Other(format!(
             "could not listen on {requested}: {err}. Another app may be using this port, or the \
              firewall blocks it."
         ))
-    })?;
+        })?;
     let address = listener.local_addr()?;
 
     let started = begin_session(&state, &config)?;

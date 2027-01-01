@@ -18,7 +18,7 @@ again on the phone page.
 | Asset | Where it lives | Protection |
 | --- | --- | --- |
 | Shared file contents | laptop disk | Only files the user explicitly shared are addressable, by opaque id. |
-| Received file contents | laptop disk | Staged, verified, renamed; never overwritten. |
+| Received file contents | laptop disk | Staged, verified, hard-linked to a free name; never overwritten. |
 | Device tokens | phone cookie + host memory | 32 random bytes; the host stores only a BLAKE3 fingerprint. |
 | Pairing code | QR fragment + host window | 12 chars (~60 bits), 300 s TTL, one session, host approval required. |
 | File paths | host process only | Never sent to the phone; the API knows ids, not paths. |

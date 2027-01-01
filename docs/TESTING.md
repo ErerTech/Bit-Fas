@@ -3,10 +3,10 @@
 ## Commands
 
 ```bash
-cargo test -p bitfast-core          # 104 unit tests, no network, no Tauri
+cargo test -p bitfast-core          # 108 unit tests, no network, no Tauri
 cargo test -p bitfast-server        # 23 unit + 15 HTTP integration tests
 cargo test --workspace              # everything, including the Tauri crate's build
-cargo fmt --all -- --check
+cargo fmt --all -- --check          # blocking in CI: run `cargo fmt --all` first
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
 
 cd apps/desktop
@@ -18,9 +18,14 @@ npm run build                       # desktop bundle + phone bundle
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
 > because it is embedded with `include_dir!`. Run `npm run build:mobile` first.
 
+CI runs the same Rust suites on `windows-latest` as well: the finalization path
+differs per platform (a Windows rename refuses to replace an existing file), so
+file-install behaviour is only trustworthy once that job passes. The Tauri crate
+is built on Ubuntu only - it needs WebKit/GTK and a real window.
+
 ## What the Rust suites cover
 
-### `bitfast-core` (unit, 104)
+### `bitfast-core` (unit, 108)
 
 | Module | Behaviour under test |
 | --- | --- |
@@ -30,11 +35,11 @@ npm run build                       # desktop bundle + phone bundle
 | `range` | missing header, explicit and open-ended ranges, clamping, suffix ranges, unsatisfiable (`416`), invalid headers ignored, multi-range served whole, whitespace tolerance |
 | `progress` | speed needs two samples, windowed averaging, ETA from measured speed, counter reset, 150 ms throttle |
 | `db` | insert/read-back, chunk map persistence, duplicate ids, resumable lookup keyed by device+size+key, completed uploads not resumable, in-flight uploads marked interrupted after restart, settings round-trip, file-backed reopen |
-| `fsutil` | positioned writes without shifting, duplicate writes idempotent, staging file never reused, parent directories created |
+| `fsutil` | positioned writes without shifting, duplicate writes idempotent, staging file never reused, parent directories created, a completed staging file is installed with its exact bytes and its `.part` removed, an existing user file is never replaced (the upload takes the next free name), a failed install leaves no placeholder behind |
 | `checksum` | BLAKE3 over a file and over a stream, mismatch detection |
 | `shared` | share/list, id resolution, directories and missing files refused, removal, clear |
 | `session` | pairing requires a valid code, expired code refused, pending device has no access, approval issues a working token, revoke kills the token, deny blocks, stop invalidates everything, refreshing the code invalidates the old one, single-instance sessions, device key/name validation, bounded pending queue, tokens not exposed in views |
-| `uploads` | approval before chunks, auto-accept, a zero-byte upload completes with the empty BLAKE3 digest and no chunk writes, completion writes the file and reports a checksum, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
+| `uploads` | approval before chunks, auto-accept, a zero-byte upload completes with the empty BLAKE3 digest and no chunk writes, completion installs the file and reports a checksum, a pre-existing user file survives completion untouched while the upload gets a suffixed name, no staging file or zero-byte placeholder is left behind, missing chunks fail completion, wrong chunk length rejected without touching disk, duplicate chunks idempotent, checksum mismatch reported, resume after recovery reports missing chunks, recovery drops rows whose staging file vanished, traversal names rejected |
 
 ### `bitfast-server` (HTTP integration, 15)
 

@@ -96,14 +96,15 @@ impl From<CoreError> for ApiError {
         let message = err.public_message();
         let code = err.code();
         match err {
-            CoreError::Io(_) | CoreError::Db(_) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, code, message),
+            CoreError::Io(_) | CoreError::Db(_) => {
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, code, message)
+            }
             CoreError::InvalidName(_) | CoreError::PathTraversal => {
                 ApiError::new(StatusCode::BAD_REQUEST, code, message)
             }
-            CoreError::UnknownFile => ApiError::not_found(
-                "unknown_file",
-                "that file is no longer shared by the host",
-            ),
+            CoreError::UnknownFile => {
+                ApiError::not_found("unknown_file", "that file is no longer shared by the host")
+            }
             CoreError::UnknownUpload => ApiError::not_found(
                 "unknown_upload",
                 "that upload is unknown to the host (it may have been cancelled)",
@@ -119,9 +120,9 @@ impl From<CoreError> for ApiError {
             CoreError::TooManyAttempts => ApiError::too_many_requests(
                 "too many pairing attempts, wait a minute and try again",
             ),
-            CoreError::TooManyDevices => ApiError::too_many_requests(
-                "too many devices are waiting for approval on the host",
-            ),
+            CoreError::TooManyDevices => {
+                ApiError::too_many_requests("too many devices are waiting for approval on the host")
+            }
             CoreError::DeviceNotApproved => ApiError::unauthorized(
                 "this device is not approved yet. Wait for the host to approve it.",
             ),

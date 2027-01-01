@@ -49,9 +49,7 @@ pub fn sanitize_filename(raw: &str) -> Result<String> {
     // Leading/trailing whitespace and trailing dots are silently stripped by
     // some filesystems, which would let two names collide.
     let cleaned = cleaned.trim_matches(|c: char| c == ' ').to_string();
-    let cleaned = cleaned
-        .trim_end_matches(['.', ' '])
-        .to_string();
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         return Err(CoreError::InvalidName(
             "file name is empty after sanitizing".to_string(),
@@ -139,13 +137,49 @@ pub fn unique_destination(dir: &Path, name: &str) -> Result<PathBuf> {
     ))
 }
 
-/// Atomically reserve a fresh destination path in `dir` for `name`.
+/// Message used when every `name (n).ext` variant is taken.
+pub const NO_FREE_NAME: &str = "too many files with the same name in the destination folder";
+
+/// How many `name (n).ext` variants are tried before giving up.
+const MAX_NAME_ATTEMPTS: u32 = 10_000;
+
+/// Candidate destination paths for `name` inside `dir`, nearest first:
+/// `note.txt`, `note (1).txt`, `note (2).txt`, ...
 ///
-/// Unlike [`unique_destination`], this creates the file with `create_new`, so
-/// two concurrent uploads of the same name can never pick the same path and
-/// silently overwrite each other. The caller is expected to write/rename over
-/// the empty placeholder it receives.
-pub fn reserve_destination(dir: &Path, name: &str) -> Result<PathBuf> {
+/// The candidates are only *names*; nothing is created and nothing is claimed.
+/// Callers decide how to take one: [`reserve_destination`] creates it with
+/// `create_new`, and `fsutil::install_completed` links or moves a finished file
+/// onto it.
+pub struct DestinationNames {
+    dir: PathBuf,
+    name: String,
+    stem: String,
+    ext: Option<String>,
+    next: u32,
+}
+
+impl Iterator for DestinationNames {
+    type Item = PathBuf;
+
+    fn next(&mut self) -> Option<PathBuf> {
+        if self.next >= MAX_NAME_ATTEMPTS {
+            return None;
+        }
+        let counter = self.next;
+        self.next += 1;
+        if counter == 0 {
+            return Some(self.dir.join(&self.name));
+        }
+        let file_name = match &self.ext {
+            Some(ext) => format!("{} ({counter}).{ext}", self.stem),
+            None => format!("{} ({counter})", self.stem),
+        };
+        Some(self.dir.join(file_name))
+    }
+}
+
+/// Build the candidate list for `name`, sanitizing the name first.
+pub fn destination_names(dir: &Path, name: &str) -> Result<DestinationNames> {
     let name = sanitize_filename(name)?;
     let path = Path::new(&name);
     let stem = path
@@ -157,17 +191,24 @@ pub fn reserve_destination(dir: &Path, name: &str) -> Result<PathBuf> {
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_string());
+    Ok(DestinationNames {
+        dir: dir.to_path_buf(),
+        name,
+        stem,
+        ext,
+        next: 0,
+    })
+}
 
-    for counter in 0..=9999u32 {
-        let file_name = if counter == 0 {
-            name.clone()
-        } else {
-            match &ext {
-                Some(ext) => format!("{stem} ({counter}).{ext}"),
-                None => format!("{stem} ({counter})"),
-            }
-        };
-        let candidate = dir.join(file_name);
+/// Atomically reserve a fresh destination path in `dir` for `name`.
+///
+/// Unlike [`unique_destination`], this creates the file with `create_new`, so
+/// two concurrent uploads of the same name can never pick the same path and
+/// silently overwrite each other. The file it creates is an empty placeholder:
+/// callers that want to install a finished file should use
+/// `fsutil::install_completed`, which never leaves one behind.
+pub fn reserve_destination(dir: &Path, name: &str) -> Result<PathBuf> {
+    for candidate in destination_names(dir, name)? {
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -178,9 +219,7 @@ pub fn reserve_destination(dir: &Path, name: &str) -> Result<PathBuf> {
             Err(err) => return Err(CoreError::Io(err)),
         }
     }
-    Err(CoreError::Other(
-        "too many files with the same name in the destination folder".to_string(),
-    ))
+    Err(CoreError::Other(NO_FREE_NAME.to_string()))
 }
 
 /// True when `candidate` is inside `base` after normalization.
@@ -253,7 +292,10 @@ mod tests {
 
     #[test]
     fn keeps_normal_names() {
-        assert_eq!(sanitize_filename("holiday-photo.jpg").unwrap(), "holiday-photo.jpg");
+        assert_eq!(
+            sanitize_filename("holiday-photo.jpg").unwrap(),
+            "holiday-photo.jpg"
+        );
         assert_eq!(sanitize_filename("  spaced.txt ").unwrap(), "spaced.txt");
         assert_eq!(sanitize_filename("résumé.pdf").unwrap(), "résumé.pdf");
     }
@@ -270,14 +312,20 @@ mod tests {
             "   ",
             "/etc/passwd",
         ] {
-            assert!(sanitize_filename(bad).is_err(), "{bad:?} should be rejected");
+            assert!(
+                sanitize_filename(bad).is_err(),
+                "{bad:?} should be rejected"
+            );
         }
     }
 
     #[test]
     fn replaces_unsafe_characters() {
         assert_eq!(sanitize_filename("a:b*c?.txt").unwrap(), "a_b_c_.txt");
-        assert_eq!(sanitize_filename("null\0byte.txt").unwrap(), "null_byte.txt");
+        assert_eq!(
+            sanitize_filename("null\0byte.txt").unwrap(),
+            "null_byte.txt"
+        );
     }
 
     #[test]
@@ -344,9 +392,18 @@ mod tests {
     #[test]
     fn containment_check() {
         let base = Path::new("/home/me/Bit-Fast/Incoming");
-        assert!(is_within(base, Path::new("/home/me/Bit-Fast/Incoming/a.part")));
-        assert!(is_within(base, Path::new("/home/me/Bit-Fast/Incoming/x/../a.part")));
-        assert!(!is_within(base, Path::new("/home/me/Bit-Fast/Incoming/../a.part")));
+        assert!(is_within(
+            base,
+            Path::new("/home/me/Bit-Fast/Incoming/a.part")
+        ));
+        assert!(is_within(
+            base,
+            Path::new("/home/me/Bit-Fast/Incoming/x/../a.part")
+        ));
+        assert!(!is_within(
+            base,
+            Path::new("/home/me/Bit-Fast/Incoming/../a.part")
+        ));
         assert!(!is_within(base, Path::new("/etc/passwd")));
         assert!(!is_within(base, base));
     }

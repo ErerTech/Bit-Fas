@@ -11,7 +11,7 @@ upload to a third party, no phone app to install.
         │                                                      │
         ├── scans QR → asks to pair ─────────────────────────▶ host approves
         ├── downloads shared files  ◀────────  Range/HEAD streaming
-        └── uploads files in 8 MiB chunks ─────▶  verified, atomically renamed
+        └── uploads files in 8 MiB chunks ─────▶  verified, hard-linked into place
 ```
 
 **Status: 0.1.0, first release.** Read [Verification status](#verification-status)
@@ -50,7 +50,7 @@ before you rely on it — it says exactly what was executed and what was not.
 | Upload files | The phone picks files, announces name and size, waits for your approval (or auto-accepts if you turned that on), then sends 8 MiB chunks that are written straight into a staging file. |
 | Progress | Live bytes, speed and ETA on both sides, sampled every 150 ms by the host. |
 | Pause / cancel | The phone can pause and resume, cancel, and resume again after a reload, a browser restart or a host restart. You can decline, cancel or revoke at any time. |
-| Integrity | The finished upload is checked for exact size and BLAKE3 checksum, then renamed into place. Downloads are in place from the start, so nothing is copied twice. |
+| Integrity | The finished upload is checked for exact size and BLAKE3 checksum, then hard-linked to its final name — the bytes are already complete, so the name never shows a partial file. Downloads are in place from the start, so nothing is copied twice. |
 | Safe handling | Names are sanitised, path traversal is blocked, existing files are never overwritten, and only files you explicitly shared are reachable. |
 
 ## Requirements
@@ -141,8 +141,12 @@ python3 scripts/make-icons.py     # needs Pillow
 
 Received files are written to the incoming folder, in a hidden
 `.bitfast-partial/` staging area until they are complete and verified, then
-renamed to their final name (with ` (2)` style suffixes if a file with that name
-already exists — nothing is ever overwritten).
+installed under their final name with ` (2)` style suffixes if that name is
+taken. The install is a hard link onto a free name, so an existing file is never
+replaced on Windows or on Unix, and the staging file is removed afterwards. On
+filesystems without hard links (exFAT/FAT32 sticks, some network shares) the
+name is claimed with `create_new` and the staging file is moved onto that empty
+placeholder instead — see `fsutil::install_completed` for the full reasoning.
 
 ## QR pairing guide
 
@@ -252,7 +256,7 @@ outperform many small ones.
 ## Tests
 
 ```bash
-# Rust: 104 unit tests in bitfast-core, 23 unit + 15 HTTP integration tests in bitfast-server
+# Rust: 108 unit tests in bitfast-core, 23 unit + 15 HTTP integration tests in bitfast-server
 cargo test -p bitfast-core -p bitfast-server
 cargo fmt --all -- --check
 cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
@@ -267,7 +271,8 @@ What the tests cover (mapped to the requirements): pairing-code expiry and
 reuse, unapproved/cookie-forged access, per-device permissions, filename and
 path sanitisation, chunk index/size boundaries, duplicate chunks, partial and
 interrupted writes, resume state across a host restart, upload completion with
-size and BLAKE3 verification, zero-byte uploads and empty-file downloads
+size and BLAKE3 verification, cross-platform install of the finished file without replacing a file the user
+already has, zero-byte uploads and empty-file downloads
 (`HEAD` length 0, `416` on every range), `Range`/`HEAD` downloads including
 invalid ranges, session stop invalidating every token, and CSRF/origin checks.
 
@@ -280,12 +285,13 @@ Honest summary of what was executed where, for this commit:
 
 | Area | Status |
 | --- | --- |
-| Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. Green. macOS and Windows builds are **not** covered. |
-| Rust test suites | 104 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — all passing in CI. |
+| Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. macOS builds and the Tauri window are **not** covered. |
+| Rust tests on Windows | CI runs `cargo test -p bitfast-core -p bitfast-server` and builds `bitfast-dev` on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there. |
+| Rust test suites | 108 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — run on Linux and on Windows in CI. |
 | Front-end type check | `tsc --noEmit` — passed locally and in CI. |
 | Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
 | Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
-| Formatting | The tree has never been reformatted: `cargo fmt --all -- --check` reports a diff and CI surfaces it as an annotation without failing. Run `cargo fmt --all` once, then make that check blocking. |
+| Formatting | The tree is rustfmt-clean and CI is **blocking** on `cargo fmt --all -- --check`. Note that the formatter itself was run through the rustfmt wasm port (`@dprint/rustfmt`) in the authoring environment, which has no Rust toolchain; the blocking check in CI is the authority. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
 

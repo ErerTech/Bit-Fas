@@ -41,7 +41,8 @@ Consequences:
 - No Base64, no whole-file buffer, no array of chunks in JavaScript.
 - Uploads: the browser holds at most one chunk (`File.slice`, 8 MiB) at a time.
 - Downloads: the server seeks to the offset and copies in 64 KiB frames.
-- Received files are never copied twice: one staging file, then a rename.
+- Received files are never copied twice: one staging file, then a hard link to
+  the final name (the staging file is unlinked straight afterwards).
 
 ## Upload lifecycle
 
@@ -61,7 +62,7 @@ POST /api/v1/uploads  ─▶ pending_approval           (auto_accept: accepted)
         ▼              ▼
     completed        failed   (staging file kept for a retry)
         │
-        └─ rename into the incoming folder, never overwriting
+        └─ hard link into the incoming folder, never overwriting
 ```
 
 State is persisted in SQLite (`uploads`, `upload_chunks`, `sessions`), so a host
