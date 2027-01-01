@@ -259,7 +259,10 @@ fn expected_chunk_len(view: &UploadView, index: u32) -> Result<u64, ApiError> {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "chunk_out_of_range",
-            format!("chunk {index} does not exist (upload has {} chunks)", view.total_chunks),
+            format!(
+                "chunk {index} does not exist (upload has {} chunks)",
+                view.total_chunks
+            ),
         ));
     }
     let offset = index as u64 * view.chunk_size;
@@ -281,4 +284,3 @@ fn validate_checksum(checksum: Option<&str>) -> Result<(), ApiError> {
     }
     Ok(())
 }
-

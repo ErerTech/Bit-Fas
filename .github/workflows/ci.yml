@@ -30,13 +30,11 @@ jobs:
         with:
           workspaces: "."
 
-      # Advisory for now: the tree predates this check and has never been run
-      # through rustfmt, so the step reports the diff as an annotation instead of
-      # failing the build. Run `cargo fmt --all` once, then drop continue-on-error.
-      # Annotations are also capped at a few KB each, hence the chunking.
+      # Blocking: the tree is formatted, so any diff fails the build. The diff is
+      # also replayed as annotations (a few KB each) because the run log itself is
+      # not readable everywhere.
       - name: Check formatting (whole workspace)
         shell: bash
-        continue-on-error: true
         run: |
           set +e
           cargo fmt --all -- --check > "$RUNNER_TEMP/fmt.log" 2>&1
@@ -48,8 +46,9 @@ jobs:
             for part in "$RUNNER_TEMP"/fmtpart.*; do
               i=$((i + 1))
               [ "$i" -le 9 ] || break
-              echo "::warning::fmt$i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+              echo "::error::fmt$i $(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
             done
+            echo "::error::Formatting is not rustfmt-clean. Run 'cargo fmt --all' and commit the result."
           fi
           exit "$status"
 
@@ -132,6 +131,52 @@ jobs:
             crates/bitfast-server/mobile-web
           if-no-files-found: error
           retention-days: 3
+
+  # Windows is a first-class host target, so the platform-independent crates must
+  # at least build and pass their own tests there: completion has to install a
+  # finished upload at its final name on Windows too, and that path differs from
+  # Unix (a Windows rename refuses to replace an existing file).
+  #
+  # The Tauri crate is deliberately not built here: it needs WebView2/NSIS tooling
+  # and a window that cannot be opened on a headless runner.
+  windows-core-and-server:
+    name: Rust — core & server (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      # `bitfast-server` embeds the phone client with include_dir!, and that
+      # bundle is committed to the repository, so this job needs no Node step and
+      # no artifact from the `frontend` job.
+      - name: Tests (core + server)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/win.log"
+
+      - name: Headless host binary builds
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build -p bitfast-server --bin bitfast-dev 2>&1 | tee -a "$RUNNER_TEMP/win.log"
+
+      # Windows run logs are not readable from every environment; annotations are.
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/win.log"
+          [ -f "$log" ] || exit 0
+          keep=$(grep -aA 8 -E '^(error|warning: unused|thread |failures:|test result|---- )|panicked at|FAILED' "$log" | head -80)
+          [ -n "$keep" ] || keep=$(tail -40 "$log")
+          echo "::warning::windows $(printf '%s' "$keep" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          exit 0
 
   # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
   # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at

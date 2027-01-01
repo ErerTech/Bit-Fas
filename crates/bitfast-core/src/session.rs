@@ -412,7 +412,9 @@ impl SessionManager {
             },
         );
         session.by_key.insert(device_key, device_id.clone());
-        session.by_request.insert(request_id.clone(), device_id.clone());
+        session
+            .by_request
+            .insert(request_id.clone(), device_id.clone());
         let host_name = session.host_name.clone();
         let auto_accept_uploads = session.auto_accept_uploads;
         drop(guard);
@@ -630,8 +632,10 @@ impl SessionManager {
                 .devices
                 .values()
                 .filter(|record| {
-                    matches!(record.view.state, DeviceState::Denied | DeviceState::Revoked)
-                        && tokens::now_ms().saturating_sub(record.view.requested_at_ms) > 600_000
+                    matches!(
+                        record.view.state,
+                        DeviceState::Denied | DeviceState::Revoked
+                    ) && tokens::now_ms().saturating_sub(record.view.requested_at_ms) > 600_000
                 })
                 .map(|record| record.view.id.clone())
                 .collect();
@@ -729,12 +733,7 @@ mod tests {
     fn pairing_requires_a_valid_code() {
         let manager = manager();
         let started = start(&manager, 60);
-        let wrong = manager.request_device(
-            "WRONG-CODE-XX",
-            "device-key-1234",
-            "Pixel",
-            "android",
-        );
+        let wrong = manager.request_device("WRONG-CODE-XX", "device-key-1234", "Pixel", "android");
         assert!(matches!(wrong, Err(CoreError::PairingInvalid)));
 
         let ok = manager
@@ -765,7 +764,10 @@ mod tests {
         assert!(manager.device_by_token("any-token").is_none());
         assert_eq!(manager.approved_count(), 0);
         assert_eq!(manager.pending_devices().len(), 1);
-        assert_eq!(manager.poll_request(&pair.request_id).unwrap().state, DeviceState::Pending);
+        assert_eq!(
+            manager.poll_request(&pair.request_id).unwrap().state,
+            DeviceState::Pending
+        );
     }
 
     #[test]
@@ -773,7 +775,12 @@ mod tests {
         let manager = manager();
         let started = start(&manager, 60);
         let pair = manager
-            .request_device(&started.pairing_code, "device-key-abcd", "Pixel 8", "android")
+            .request_device(
+                &started.pairing_code,
+                "device-key-abcd",
+                "Pixel 8",
+                "android",
+            )
             .unwrap();
         let (view, token) = manager.approve(&pair.device_id, true, false).unwrap();
         assert_eq!(view.state, DeviceState::Approved);
@@ -802,7 +809,8 @@ mod tests {
         manager.revoke(&pair.device_id).unwrap();
         assert!(manager.device_by_token(&token).is_none());
         // A revoked device cannot pair again in this session.
-        let retry = manager.request_device(&started.pairing_code, "device-key-abcd", "Pixel", "android");
+        let retry =
+            manager.request_device(&started.pairing_code, "device-key-abcd", "Pixel", "android");
         assert!(matches!(retry, Err(CoreError::DeviceDenied)));
     }
 
@@ -814,8 +822,12 @@ mod tests {
             .request_device(&started.pairing_code, "device-key-abcd", "Pixel", "android")
             .unwrap();
         manager.deny(&pair.device_id).unwrap();
-        assert_eq!(manager.poll_request(&pair.request_id).unwrap().state, DeviceState::Denied);
-        let retry = manager.request_device(&started.pairing_code, "device-key-abcd", "Pixel", "android");
+        assert_eq!(
+            manager.poll_request(&pair.request_id).unwrap().state,
+            DeviceState::Denied
+        );
+        let retry =
+            manager.request_device(&started.pairing_code, "device-key-abcd", "Pixel", "android");
         assert!(matches!(retry, Err(CoreError::DeviceDenied)));
     }
 
@@ -841,9 +853,12 @@ mod tests {
     fn refreshing_the_code_invalidates_the_old_one() {
         let manager = manager();
         let first = start(&manager, 60);
-        let second = manager.refresh_pairing_code(Duration::from_secs(60)).unwrap();
+        let second = manager
+            .refresh_pairing_code(Duration::from_secs(60))
+            .unwrap();
         assert_ne!(first.pairing_code, second.pairing_code);
-        let old = manager.request_device(&first.pairing_code, "device-key-abcd", "Pixel", "android");
+        let old =
+            manager.request_device(&first.pairing_code, "device-key-abcd", "Pixel", "android");
         assert!(matches!(old, Err(CoreError::PairingInvalid)));
         assert!(manager
             .request_device(&second.pairing_code, "device-key-abcd", "Pixel", "android")
@@ -886,7 +901,12 @@ mod tests {
             .request_device(&started.pairing_code, "short", "Pixel", "android")
             .is_err());
         assert!(manager
-            .request_device(&started.pairing_code, "bad key with spaces", "Pixel", "android")
+            .request_device(
+                &started.pairing_code,
+                "bad key with spaces",
+                "Pixel",
+                "android"
+            )
             .is_err());
     }
 

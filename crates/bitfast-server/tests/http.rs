@@ -144,11 +144,17 @@ async fn pair_and_approve(host: &Host, device_key: &str) -> String {
 async fn assert_can_pair(host: &Host, device_key: &str) -> String {
     let body = format!(
         r#"{{"code":"{}","device_key":"{}","device_name":"Test Phone","platform":"test"}}"#,
-        host.code(), device_key
+        host.code(),
+        device_key
     );
     let (status, _headers, body) =
         call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
 
     let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let request_id = parsed["request_id"].as_str().unwrap().to_string();
@@ -177,7 +183,8 @@ async fn pairing_requires_approval_before_any_api_access() {
     // A pending pairing request still cannot read the file list.
     let body = format!(
         r#"{{"code":"{}","device_key":"{}","device_name":"Phone","platform":"test"}}"#,
-        host.code(), DEVICE_KEY
+        host.code(),
+        DEVICE_KEY
     );
     let (status, _, body) = call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -224,7 +231,8 @@ async fn an_expired_pairing_code_is_rejected() {
 
     let body = format!(
         r#"{{"code":"{}","device_key":"{}","device_name":"Phone","platform":"test"}}"#,
-        host.code(), DEVICE_KEY
+        host.code(),
+        DEVICE_KEY
     );
     let (status, _, body) = call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -284,7 +292,8 @@ async fn uploads_can_be_refused_per_device() {
     let host = make_host(None, Duration::from_secs(300)).await;
     let body = format!(
         r#"{{"code":"{}","device_key":"{}","device_name":"Phone","platform":"test"}}"#,
-        host.code(), DEVICE_KEY
+        host.code(),
+        DEVICE_KEY
     );
     let (_, _, body) = call(&host.state, json_request("POST", "/api/v1/pair", &body)).await;
     let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -302,7 +311,11 @@ async fn uploads_can_be_refused_per_device() {
 
     let (status, _, body) = call(
         &host.state,
-        json_request("POST", "/api/v1/uploads", r#"{"name":"a.txt","size_bytes":1}"#),
+        json_request(
+            "POST",
+            "/api/v1/uploads",
+            r#"{"name":"a.txt","size_bytes":1}"#,
+        ),
     )
     .await;
     // No cookie at all: unauthenticated first.
@@ -455,7 +468,9 @@ async fn upload_round_trip_verifies_the_checksum() {
         } else {
             chunk_size
         };
-        let payload: Vec<u8> = (0..len).map(|offset| ((index as usize * 7 + offset) % 251) as u8).collect();
+        let payload: Vec<u8> = (0..len)
+            .map(|offset| ((index as usize * 7 + offset) % 251) as u8)
+            .collect();
         expected.extend_from_slice(&payload);
         let request = Request::builder()
             .method("PUT")
@@ -634,7 +649,9 @@ async fn interrupted_uploads_resume_after_a_host_restart() {
 
     // Send only the missing chunks, then finalize.
     for index in [1u32, 3u32] {
-        let payload: Vec<u8> = (0..s_mib(1) as usize).map(|offset| (offset % 251) as u8).collect();
+        let payload: Vec<u8> = (0..s_mib(1) as usize)
+            .map(|offset| (offset % 251) as u8)
+            .collect();
         let request = Request::builder()
             .method("PUT")
             .uri(format!("/api/v1/uploads/{upload_id}/chunks/{index}"))
@@ -702,11 +719,7 @@ async fn stopping_the_session_invalidates_every_token() {
             auto_accept_uploads: false,
         })
         .unwrap();
-    let (status, _, _) = call(
-        &host.state,
-        authed("GET", "/api/v1/files", &cookie),
-    )
-    .await;
+    let (status, _, _) = call(&host.state, authed("GET", "/api/v1/files", &cookie)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // A device that pairs with the new session cannot see the old shares.
@@ -740,7 +753,10 @@ async fn health_and_index_need_no_pairing() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(headers["content-type"].to_str().unwrap().contains("text/html"));
+    assert!(headers["content-type"]
+        .to_str()
+        .unwrap()
+        .contains("text/html"));
     assert!(String::from_utf8_lossy(&body).contains("Bit-Fast"));
 
     // Unknown API paths are JSON 404s, not the SPA.
@@ -768,7 +784,9 @@ async fn uploads_of_other_devices_are_invisible() {
         .header("cookie", format!("bitfast_device={alice}"))
         .header("content-type", "application/json")
         .header(XHR_HEADER, "1")
-        .body(Body::from(r#"{"name":"secret.txt","size_bytes":10,"resume_key":"a"}"#))
+        .body(Body::from(
+            r#"{"name":"secret.txt","size_bytes":10,"resume_key":"a"}"#,
+        ))
         .unwrap();
     let (_, _, body) = call(&host.state, request).await;
     let view: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -847,13 +865,22 @@ async fn a_zero_byte_upload_downloads_as_an_empty_file() {
 
     let (status, headers, body) = call(&host.state, authed("GET", &uri, &cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers.get("content-length").unwrap().to_str().unwrap(), "0");
+    assert_eq!(
+        headers.get("content-length").unwrap().to_str().unwrap(),
+        "0"
+    );
     assert!(body.is_empty(), "the download body must be empty");
 
     let (status, headers, body) = call(&host.state, authed("HEAD", &uri, &cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers.get("content-length").unwrap().to_str().unwrap(), "0");
-    assert_eq!(headers.get("accept-ranges").unwrap().to_str().unwrap(), "bytes");
+    assert_eq!(
+        headers.get("content-length").unwrap().to_str().unwrap(),
+        "0"
+    );
+    assert_eq!(
+        headers.get("accept-ranges").unwrap().to_str().unwrap(),
+        "bytes"
+    );
     assert!(body.is_empty());
 
     // RFC 7233: an empty representation has no satisfiable range.

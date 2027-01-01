@@ -148,7 +148,10 @@ impl SharedRegistry {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        self.order.write().unwrap_or_else(|e| e.into_inner()).clear();
+        self.order
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     pub fn len(&self) -> usize {

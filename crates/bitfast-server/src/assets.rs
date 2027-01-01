@@ -11,7 +11,9 @@ static MOBILE_WEB: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/mobile-web")
 
 /// The phone client's entry document.
 pub fn index_html() -> Option<&'static [u8]> {
-    MOBILE_WEB.get_file("index.html").map(|file| file.contents())
+    MOBILE_WEB
+        .get_file("index.html")
+        .map(|file| file.contents())
 }
 
 /// Look up an embedded asset by relative path.

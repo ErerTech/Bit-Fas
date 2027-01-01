@@ -347,9 +347,7 @@ fn spawn_event_printer(mut events: tokio::sync::broadcast::Receiver<HostEvent>) 
     tokio::spawn(async move {
         loop {
             match events.recv().await {
-                Ok(HostEvent::DeviceRequested {
-                    name, platform, ..
-                }) => {
+                Ok(HostEvent::DeviceRequested { name, platform, .. }) => {
                     println!("\n>> {name} ({platform}) wants to connect. Run: devices, then approve <id>");
                 }
                 Ok(HostEvent::UploadRequested {

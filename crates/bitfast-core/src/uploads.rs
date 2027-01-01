@@ -278,7 +278,10 @@ impl UploadManager {
                 dropped += 1;
             }
         }
-        Ok(RecoverReport { interrupted, dropped })
+        Ok(RecoverReport {
+            interrupted,
+            dropped,
+        })
     }
 
     /// Start a new upload, or pick up an existing one for the same device.
@@ -299,9 +302,9 @@ impl UploadManager {
 
         // Resume path: same device, same size, same client resume key.
         if let Some(resume_key) = request.resume_key.as_deref().filter(|key| !key.is_empty()) {
-            if let Some(mut row) = self
-                .db
-                .find_resumable(&device_key, request.size_bytes, resume_key)?
+            if let Some(mut row) =
+                self.db
+                    .find_resumable(&device_key, request.size_bytes, resume_key)?
             {
                 if Path::new(&row.part_path).exists() {
                     let previous = UploadStatus::parse(&row.status);
@@ -460,7 +463,8 @@ impl UploadManager {
             let tracker = session.tracker();
             let row = session.row();
             let total_chunks = tracker.total_chunks();
-            let (Some(expected_len), Some(offset)) = (tracker.chunk_len(index), tracker.offset(index))
+            let (Some(expected_len), Some(offset)) =
+                (tracker.chunk_len(index), tracker.offset(index))
             else {
                 return Err(CoreError::ChunkOutOfRange {
                     index,
@@ -493,14 +497,13 @@ impl UploadManager {
 
         session.mark_started();
         let _guard = session.write_lock.lock().await;
-        let write_result =
-            tokio::task::spawn_blocking(move || -> Result<()> {
-                let file = fsutil::open_staging_file(&part_path)?;
-                fsutil::write_all_at(&file, offset, &body)?;
-                Ok(())
-            })
-            .await
-            .map_err(|err| CoreError::Other(format!("upload worker failed: {err}")))?;
+        let write_result = tokio::task::spawn_blocking(move || -> Result<()> {
+            let file = fsutil::open_staging_file(&part_path)?;
+            fsutil::write_all_at(&file, offset, &body)?;
+            Ok(())
+        })
+        .await
+        .map_err(|err| CoreError::Other(format!("upload worker failed: {err}")))?;
 
         if let Err(err) = write_result {
             let mut row = session.row();
@@ -631,17 +634,18 @@ impl UploadManager {
             }
         }
 
-        // Reserve a non-colliding destination (create_new, so two uploads with
-        // the same name cannot race) and rename the staging file over it.
-        let destination = sanitize::reserve_destination(&self.incoming_dir, &display_name)?;
-        if let Err(err) = tokio::fs::rename(&part_path, &destination).await {
-            let error = CoreError::Io(err);
-            self.fail(&session, &error.to_string());
-            return Err(error);
-        }
-        if let Some(parent) = destination.parent() {
-            let _ = fsutil::sync_dir(parent);
-        }
+        // Install the verified staging file under a free name. `install_completed`
+        // never replaces a file the user already has and works on Windows as
+        // well as on Unix (see its documentation for why a plain rename does
+        // not).
+        let destination =
+            match fsutil::install_completed(&part_path, &self.incoming_dir, &display_name) {
+                Ok(path) => path,
+                Err(error) => {
+                    self.fail(&session, &error.to_string());
+                    return Err(error);
+                }
+            };
         let final_name = destination
             .file_name()
             .and_then(|name| name.to_str())
@@ -652,9 +656,8 @@ impl UploadManager {
             let row = session.row();
             row.created_at_ms
         };
-        let duration = Duration::from_millis(
-            (now_ms() as i64).saturating_sub(created_at_ms).max(0) as u64,
-        );
+        let duration =
+            Duration::from_millis((now_ms() as i64).saturating_sub(created_at_ms).max(0) as u64);
         let average = if duration.as_secs_f64() > 0.0 {
             size_bytes as f64 / duration.as_secs_f64()
         } else {
@@ -880,7 +883,9 @@ mod tests {
     }
 
     fn chunk_payload(index: u32, len: usize) -> Vec<u8> {
-        (0..len).map(|offset| ((index as usize + offset) % 251) as u8).collect()
+        (0..len)
+            .map(|offset| ((index as usize + offset) % 251) as u8)
+            .collect()
     }
 
     #[tokio::test]
@@ -890,7 +895,9 @@ mod tests {
         assert_eq!(view.status, UploadStatus::PendingApproval);
         assert_eq!(view.total_chunks, 1);
 
-        let blocked = manager.write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize)).await;
+        let blocked = manager
+            .write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize))
+            .await;
         assert!(matches!(blocked, Err(CoreError::UploadState(_))));
 
         manager.approve(&view.id).unwrap();
@@ -985,6 +992,77 @@ mod tests {
         assert_eq!(done.checksum, crate::checksum::checksum_bytes(&on_disk));
     }
 
+    /// The final file must land next to - never on top of - a file the user
+    /// already has, and the staging file has to be gone afterwards. This is the
+    /// Windows regression: renaming over a `create_new` placeholder fails there.
+    #[tokio::test]
+    async fn completion_keeps_an_existing_file_and_cleans_the_staging_area() {
+        let (_dir, manager) = setup();
+        let incoming = manager.incoming_dir().to_path_buf();
+
+        let user_file = incoming.join("photo.jpg");
+        std::fs::write(&user_file, b"the user's own photo").unwrap();
+
+        let view = manager.request(request("photo.jpg", MIB)).await.unwrap();
+        manager.approve(&view.id).unwrap();
+        manager
+            .write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize))
+            .await
+            .unwrap();
+
+        let done = manager.complete(&view.id, None).await.unwrap();
+        assert_eq!(done.final_name, "photo (1).jpg");
+        assert_eq!(done.final_path, incoming.join("photo (1).jpg"));
+        assert_eq!(
+            done.checksum,
+            crate::checksum::checksum_bytes(&chunk_payload(0, MIB as usize))
+        );
+
+        // The user's file is untouched and complete.
+        assert_eq!(std::fs::read(&user_file).unwrap(), b"the user's own photo");
+        // The upload is complete to the last byte, not truncated.
+        let installed = std::fs::read(&done.final_path).unwrap();
+        assert_eq!(installed, chunk_payload(0, MIB as usize));
+        assert_eq!(done.checksum, crate::checksum::checksum_bytes(&installed));
+
+        // Nothing of ours is left behind: no `.part`, no empty placeholder.
+        let staging_dir = incoming.join(STAGING_DIR_NAME);
+        let staged: Vec<String> = std::fs::read_dir(&staging_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(staged.is_empty(), "staging leftovers: {staged:?}");
+
+        let names: Vec<String> = std::fs::read_dir(&incoming)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        assert_eq!(
+            names.len(),
+            2,
+            "expected the user's file plus the upload: {names:?}"
+        );
+        // A directory reports a length of zero on Windows, so only regular
+        // files can be treated as a zero-byte leftover here.
+        let empty_files: Vec<String> = std::fs::read_dir(&incoming)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_type()
+                    .map(|kind| kind.is_file())
+                    .unwrap_or(false)
+            })
+            .filter(|entry| entry.metadata().unwrap().len() == 0)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            empty_files.is_empty(),
+            "zero-byte leftovers: {empty_files:?}"
+        );
+    }
+
     #[tokio::test]
     async fn completing_with_missing_chunks_fails() {
         let (_dir, manager) = setup();
@@ -1008,7 +1086,10 @@ mod tests {
         assert_eq!(manager.view(&view.id).unwrap().received_bytes, 0);
 
         // Out-of-range indices are refused too.
-        let err = manager.write_chunk(&view.id, DEVICE, 2, vec![0u8; 1024]).await.unwrap_err();
+        let err = manager
+            .write_chunk(&view.id, DEVICE, 2, vec![0u8; 1024])
+            .await
+            .unwrap_err();
         assert!(matches!(err, CoreError::ChunkOutOfRange { index: 2, .. }));
     }
 
@@ -1149,7 +1230,10 @@ mod tests {
     #[tokio::test]
     async fn sanitizes_but_keeps_usable_names() {
         let (_dir, manager) = setup();
-        let view = manager.request(request("report:final?.pdf", 1)).await.unwrap();
+        let view = manager
+            .request(request("report:final?.pdf", 1))
+            .await
+            .unwrap();
         assert_eq!(view.name, "report_final_.pdf");
     }
 
@@ -1201,11 +1285,20 @@ mod tests {
         let entries: Vec<_> = std::fs::read_dir(&staging)
             .unwrap()
             .flatten()
-            .filter(|entry| entry.path().extension().map(|e| e == "part").unwrap_or(false))
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .map(|e| e == "part")
+                    .unwrap_or(false)
+            })
             .collect();
         assert!(entries.is_empty());
         // Declined uploads cannot receive chunks.
-        assert!(manager.write_chunk(&view.id, DEVICE, 0, vec![0u8; MIB as usize]).await.is_err());
+        assert!(manager
+            .write_chunk(&view.id, DEVICE, 0, vec![0u8; MIB as usize])
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -1213,7 +1306,10 @@ mod tests {
         let (_dir, manager) = setup();
         let view = manager.request(request("stop.bin", MIB)).await.unwrap();
         manager.approve(&view.id).unwrap();
-        manager.write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize)).await.unwrap();
+        manager
+            .write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize))
+            .await
+            .unwrap();
         let cancelled = manager.cancel(&view.id).await.unwrap();
         assert_eq!(cancelled.status, UploadStatus::Cancelled);
         assert_eq!(cancelled.received_bytes, 0);
@@ -1225,14 +1321,20 @@ mod tests {
         let size = MIB + 512;
         let view = manager.request(request("odd.bin", size)).await.unwrap();
         manager.approve(&view.id).unwrap();
-        manager.write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize)).await.unwrap();
+        manager
+            .write_chunk(&view.id, DEVICE, 0, chunk_payload(0, MIB as usize))
+            .await
+            .unwrap();
 
         // The final chunk is 512 bytes; a full chunk is refused.
         assert!(manager
             .write_chunk(&view.id, DEVICE, 1, chunk_payload(1, MIB as usize))
             .await
             .is_err());
-        manager.write_chunk(&view.id, DEVICE, 1, chunk_payload(1, 512)).await.unwrap();
+        manager
+            .write_chunk(&view.id, DEVICE, 1, chunk_payload(1, 512))
+            .await
+            .unwrap();
         let done = manager.complete(&view.id, None).await.unwrap();
         assert_eq!(done.size_bytes, size);
         assert_eq!(std::fs::metadata(&done.final_path).unwrap().len(), size);

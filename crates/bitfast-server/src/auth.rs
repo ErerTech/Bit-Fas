@@ -203,11 +203,26 @@ mod tests {
 
     #[test]
     fn origins_must_match_the_host_header() {
-        assert!(origin_matches_host("http://192.168.1.5:47823", "192.168.1.5:47823"));
-        assert!(origin_matches_host("http://192.168.1.5:47823/", "192.168.1.5:47823"));
-        assert!(origin_matches_host("HTTP://Bit-Fast.local:47823", "bit-fast.local:47823"));
-        assert!(!origin_matches_host("http://evil.example:47823", "192.168.1.5:47823"));
-        assert!(!origin_matches_host("http://192.168.1.5:4000", "192.168.1.5:47823"));
+        assert!(origin_matches_host(
+            "http://192.168.1.5:47823",
+            "192.168.1.5:47823"
+        ));
+        assert!(origin_matches_host(
+            "http://192.168.1.5:47823/",
+            "192.168.1.5:47823"
+        ));
+        assert!(origin_matches_host(
+            "HTTP://Bit-Fast.local:47823",
+            "bit-fast.local:47823"
+        ));
+        assert!(!origin_matches_host(
+            "http://evil.example:47823",
+            "192.168.1.5:47823"
+        ));
+        assert!(!origin_matches_host(
+            "http://192.168.1.5:4000",
+            "192.168.1.5:47823"
+        ));
         assert!(!origin_matches_host("null", "192.168.1.5:47823"));
     }
 

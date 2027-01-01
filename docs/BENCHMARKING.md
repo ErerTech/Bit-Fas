@@ -104,4 +104,4 @@ anyone else's.
 - **Loopback slow but phone fast** → storage was cold during the loopback run;
   repeat after a warm-up, or accept the disk figure.
 - **Many small files slower than one big file** → expected: per-transfer setup,
-  renames and checksum work are per file.
+  hard links and checksum work are per file.
