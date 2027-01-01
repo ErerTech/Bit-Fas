@@ -155,10 +155,28 @@ jobs:
       # bundle is committed to the repository, so this job needs no Node step and
       # no artifact from the `frontend` job.
       - name: Tests (core + server)
-        run: cargo test -p bitfast-core -p bitfast-server -- --nocapture
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/win.log"
 
       - name: Headless host binary builds
-        run: cargo build -p bitfast-server --bin bitfast-dev
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build -p bitfast-server --bin bitfast-dev 2>&1 | tee -a "$RUNNER_TEMP/win.log"
+
+      # Windows run logs are not readable from every environment; annotations are.
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/win.log"
+          [ -f "$log" ] || exit 0
+          keep=$(grep -aE '^(error|warning: unused|thread |failures:|test result|---- )|panicked at|assertion|left:|right:|FAILED|-->>' "$log" | head -60)
+          [ -n "$keep" ] || keep=$(tail -40 "$log")
+          echo "::warning::windows $(printf '%s' "$keep" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          exit 0
 
   # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
   # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at
