@@ -173,7 +173,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/win.log"
           [ -f "$log" ] || exit 0
-          keep=$(grep -aE '^(error|warning: unused|thread |failures:|test result|---- )|panicked at|assertion|left:|right:|FAILED|-->>' "$log" | head -60)
+          keep=$(grep -aA 8 -E '^(error|warning: unused|thread |failures:|test result|---- )|panicked at|FAILED' "$log" | head -80)
           [ -n "$keep" ] || keep=$(tail -40 "$log")
           echo "::warning::windows $(printf '%s' "$keep" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
           exit 0

@@ -1043,9 +1043,17 @@ mod tests {
             2,
             "expected the user's file plus the upload: {names:?}"
         );
+        // A directory reports a length of zero on Windows, so only regular
+        // files can be treated as a zero-byte leftover here.
         let empty_files: Vec<String> = std::fs::read_dir(&incoming)
             .unwrap()
             .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_type()
+                    .map(|kind| kind.is_file())
+                    .unwrap_or(false)
+            })
             .filter(|entry| entry.metadata().unwrap().len() == 0)
             .map(|entry| entry.file_name().to_string_lossy().to_string())
             .collect();
