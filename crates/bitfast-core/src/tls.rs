@@ -10,6 +10,17 @@
 //! insensitive on input, so a fingerprint printed by the OS, by `openssl` or by
 //! Bit-Fast itself all parse to the same value.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::TlsConnector;
+
 use crate::error::{CoreError, Result};
 use crate::tokens::constant_time_eq;
 
@@ -90,6 +101,114 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finalize().into()
+}
+
+/// Name the session certificate is issued for.
+///
+/// The client pins the fingerprint rather than the name, so this only matters
+/// for tools that inspect the certificate (`openssl s_client` and friends).
+pub const CERTIFICATE_NAME: &str = "bitfast.local";
+
+/// The crypto provider used for every TLS connection: ring, TLS 1.3 only.
+///
+/// Choosing it explicitly (instead of relying on the process-wide default)
+/// keeps the behaviour identical on Android, iOS and desktop, where several
+/// libraries may otherwise race to install a default provider.
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// A rustls client that trusts exactly one certificate fingerprint.
+///
+/// Anything else - a different host, an expired certificate, a corporate
+/// interception proxy - fails the handshake before any application data moves.
+pub fn pinned_client_config(fingerprint: &Fingerprint) -> Result<Arc<ClientConfig>> {
+    let verifier = Arc::new(PinnedVerifier {
+        expected: fingerprint.clone(),
+    });
+    let config = ClientConfig::builder_with_provider(crypto_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| CoreError::Other(format!("could not configure TLS: {err}")))?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+/// Open a pinned TLS 1.3 connection to `address`.
+pub async fn connect_pinned(
+    address: SocketAddr,
+    fingerprint: &Fingerprint,
+) -> Result<TlsStream<TcpStream>> {
+    let connector = TlsConnector::from(pinned_client_config(fingerprint)?);
+    let stream = TcpStream::connect(address).await.map_err(CoreError::Io)?;
+    let server_name = ServerName::try_from(CERTIFICATE_NAME.to_string())
+        .map_err(|err| CoreError::Other(format!("bad TLS server name: {err}")))?;
+    connector
+        .connect(server_name, stream)
+        .await
+        .map_err(|err| CoreError::Other(format!("TLS handshake failed: {err}")))
+}
+
+/// Verifier that accepts a certificate only if its SHA-256 fingerprint matches
+/// the pin from the pairing payload.
+#[derive(Debug)]
+struct PinnedVerifier {
+    expected: Fingerprint,
+}
+
+impl ServerCertVerifier for PinnedVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        let presented = Fingerprint::of_certificate(end_entity.as_ref());
+        if self.expected.matches(&presented) {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        crypto_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
 }
 
 #[cfg(test)]

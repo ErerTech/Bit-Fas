@@ -89,9 +89,7 @@ impl PairingPayload {
 
 /// Build the native (TLS) pairing link that goes into the QR code.
 pub fn native_link(ip: &str, port: u16, pairing_code: &str, fingerprint_hex: &str) -> String {
-    format!(
-        "{NATIVE_LINK_PREFIX}?ip={ip}&port={port}&code={pairing_code}&fp={fingerprint_hex}"
-    )
+    format!("{NATIVE_LINK_PREFIX}?ip={ip}&port={port}&code={pairing_code}&fp={fingerprint_hex}")
 }
 
 /// Build the browser pairing link. Plain HTTP: no fingerprint is involved.
@@ -121,7 +119,9 @@ fn parse_native(link: &str) -> Result<PairingPayload> {
         .strip_prefix(NATIVE_LINK_PREFIX)
         .and_then(|rest| rest.strip_prefix('?'))
         .ok_or_else(|| {
-            CoreError::BadRequest(format!("native pairing link has no query: {NATIVE_LINK_PREFIX}?"))
+            CoreError::BadRequest(format!(
+                "native pairing link has no query: {NATIVE_LINK_PREFIX}?"
+            ))
         })?;
 
     let mut ip = None;
@@ -129,9 +129,9 @@ fn parse_native(link: &str) -> Result<PairingPayload> {
     let mut code = None;
     let mut fingerprint = None;
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=').ok_or_else(|| {
-            CoreError::BadRequest(format!("malformed pairing parameter: {pair}"))
-        })?;
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or_else(|| CoreError::BadRequest(format!("malformed pairing parameter: {pair}")))?;
         match key {
             "ip" => ip = Some(value.to_string()),
             "port" => {
@@ -152,8 +152,9 @@ fn parse_native(link: &str) -> Result<PairingPayload> {
     let port = port.ok_or_else(|| CoreError::BadRequest("pairing link has no port".to_string()))?;
     let pairing_code =
         code.ok_or_else(|| CoreError::BadRequest("pairing link has no code".to_string()))?;
-    let fingerprint = fingerprint
-        .ok_or_else(|| CoreError::BadRequest("pairing link has no certificate fingerprint".to_string()))?;
+    let fingerprint = fingerprint.ok_or_else(|| {
+        CoreError::BadRequest("pairing link has no certificate fingerprint".to_string())
+    })?;
 
     validate_address(&ip, port)?;
     validate_code(&pairing_code)?;
@@ -171,9 +172,9 @@ fn parse_browser(link: &str) -> Result<PairingPayload> {
     let rest = link
         .strip_prefix(BROWSER_LINK_PREFIX)
         .ok_or_else(|| CoreError::BadRequest("not a browser pairing link".to_string()))?;
-    let (authority, fragment) = rest
-        .split_once('#')
-        .ok_or_else(|| CoreError::BadRequest("browser pairing link has no #p= fragment".to_string()))?;
+    let (authority, fragment) = rest.split_once('#').ok_or_else(|| {
+        CoreError::BadRequest("browser pairing link has no #p= fragment".to_string())
+    })?;
     let authority = authority.trim_end_matches('/');
     let (ip, port) = authority
         .rsplit_once(':')
@@ -181,9 +182,9 @@ fn parse_browser(link: &str) -> Result<PairingPayload> {
     let port: u16 = port
         .parse()
         .map_err(|_| CoreError::BadRequest(format!("bad port: {port}")))?;
-    let pairing_code = fragment
-        .strip_prefix("p=")
-        .ok_or_else(|| CoreError::BadRequest("browser link fragment is not p=<code>".to_string()))?;
+    let pairing_code = fragment.strip_prefix("p=").ok_or_else(|| {
+        CoreError::BadRequest("browser link fragment is not p=<code>".to_string())
+    })?;
     let pairing_code = normalize_pairing_code(pairing_code);
 
     validate_address(ip, port)?;
@@ -209,13 +210,11 @@ fn validate_address(ip: &str, port: u16) -> Result<()> {
     }
     let private = match parsed {
         IpAddr::V4(v4) => {
-            v4.is_private()
-                || v4.is_loopback()
-                || {
-                    // 100.64.0.0/10 (CGNAT, used by some home routers).
-                    let octets = v4.octets();
-                    octets[0] == 100 && (64..128).contains(&octets[1])
-                }
+            v4.is_private() || v4.is_loopback() || {
+                // 100.64.0.0/10 (CGNAT, used by some home routers).
+                let octets = v4.octets();
+                octets[0] == 100 && (64..128).contains(&octets[1])
+            }
         }
         IpAddr::V6(v6) => v6.is_loopback(),
     };
@@ -272,7 +271,10 @@ mod tests {
         assert!(matches!(error, CoreError::BadRequest(_)));
 
         let empty = format!("bitfast://pair?ip=192.168.1.20&port=47823&code={CODE}&fp=");
-        assert!(matches!(parse(&empty).unwrap_err(), CoreError::BadRequest(_)));
+        assert!(matches!(
+            parse(&empty).unwrap_err(),
+            CoreError::BadRequest(_)
+        ));
     }
 
     #[test]
@@ -323,7 +325,10 @@ mod tests {
         assert!(!payload.transport.is_encrypted());
         assert!(payload.fingerprint.is_none());
         assert_eq!(payload.pairing_code, "ABCDEFGHJKMN");
-        assert_eq!(payload.to_link(), "http://192.168.1.20:47823/#p=ABCDEFGHJKMN");
+        assert_eq!(
+            payload.to_link(),
+            "http://192.168.1.20:47823/#p=ABCDEFGHJKMN"
+        );
         assert!(payload.transport.label().contains("unencrypted"));
     }
 
@@ -357,9 +362,8 @@ mod tests {
 
     #[test]
     fn unknown_parameters_are_ignored() {
-        let link = format!(
-            "bitfast://pair?v=2&ip=192.168.1.20&port=47823&code={CODE}&fp={PIN}&extra=1"
-        );
+        let link =
+            format!("bitfast://pair?v=2&ip=192.168.1.20&port=47823&code={CODE}&fp={PIN}&extra=1");
         let payload = parse(&link).unwrap();
         assert_eq!(payload.port, 47823);
     }

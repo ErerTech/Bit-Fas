@@ -296,12 +296,7 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
                     tracing::error!(error = %err, "the LAN server stopped with an error");
                 }
             });
-            (
-                address,
-                None,
-                ShutdownHandle::Browser(stop_tx),
-                task,
-            )
+            (address, None, ShutdownHandle::Browser(stop_tx), task)
         }
         TransportMode::Native => {
             // A std listener so `axum-server` can take it over; binding first
@@ -309,9 +304,9 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
             // requested.
             let listener = std::net::TcpListener::bind(requested)
                 .map_err(|err| listen_error(requested, err))?;
-            listener
-                .set_nonblocking(true)
-                .map_err(|err| CoreError::Other(format!("could not configure the listener: {err}")))?;
+            listener.set_nonblocking(true).map_err(|err| {
+                CoreError::Other(format!("could not configure the listener: {err}"))
+            })?;
             let address = listener.local_addr()?;
 
             let identity = TlsIdentity::generate(&config.host_name, &address.ip().to_string())?;
@@ -398,9 +393,8 @@ fn compose_info(
 ) -> Result<SessionInfo> {
     // Native sessions encode the pinned fingerprint; browser sessions encode a
     // plain http:// link and carry no pin at all.
-    let native_pairing_link = fingerprint.map(|pin| {
-        pairing::native_link(ip, port, pairing_code, pin.as_hex())
-    });
+    let native_pairing_link =
+        fingerprint.map(|pin| pairing::native_link(ip, port, pairing_code, pin.as_hex()));
     let pairing_link = match &native_pairing_link {
         Some(link) => link.clone(),
         None => qr::pairing_url(ip, port, pairing_code),

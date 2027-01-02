@@ -12,29 +12,13 @@
 //! listener, so a session is either pinned-TLS (native clients) or plain HTTP
 //! (browsers).
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
-use bitfast_core::tls::Fingerprint;
+use bitfast_core::tls::{Fingerprint, CERTIFICATE_NAME};
 use bitfast_core::{CoreError, Result};
 use rcgen::{generate_simple_self_signed, CertifiedKey};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
-use rustls::{
-    ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme,
-};
-use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::TlsConnector;
-
-/// Name the host certificate is issued for. The client pins the fingerprint, so
-/// this only matters for tools that inspect the certificate.
-pub const CERTIFICATE_NAME: &str = "bitfast.local";
-
-fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::ServerConfig;
 
 /// The certificate a host presents for one session.
 pub struct TlsIdentity {
@@ -89,7 +73,9 @@ impl TlsIdentity {
             .map_err(|err| CoreError::Other(format!("could not configure TLS: {err}")))?
             .with_no_client_auth()
             .with_single_cert(vec![self.cert_der.clone()], key)
-            .map_err(|err| CoreError::Other(format!("could not load the TLS certificate: {err}")))?;
+            .map_err(|err| {
+                CoreError::Other(format!("could not load the TLS certificate: {err}"))
+            })?;
         Ok(Arc::new(config))
     }
 }
@@ -103,99 +89,11 @@ impl std::fmt::Debug for TlsIdentity {
     }
 }
 
-/// A rustls client that trusts exactly one certificate fingerprint.
-///
-/// Anything else - a different host, an expired certificate, a corporate
-/// interception proxy - fails the handshake before any application data moves.
-pub fn pinned_client_config(fingerprint: &Fingerprint) -> Result<Arc<ClientConfig>> {
-    let verifier = Arc::new(PinnedVerifier {
-        expected: fingerprint.clone(),
-    });
-    let config = ClientConfig::builder_with_provider(crypto_provider())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|err| CoreError::Other(format!("could not configure TLS: {err}")))?
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
-}
-
-/// Open a pinned TLS 1.3 connection to `address`.
-pub async fn connect_pinned(
-    address: SocketAddr,
-    fingerprint: &Fingerprint,
-) -> Result<TlsStream<TcpStream>> {
-    let config = pinned_client_config(fingerprint)?;
-    let connector = TlsConnector::from(config);
-    let stream = TcpStream::connect(address).await.map_err(CoreError::Io)?;
-    let server_name = ServerName::try_from(CERTIFICATE_NAME.to_string())
-        .map_err(|err| CoreError::Other(format!("bad TLS server name: {err}")))?;
-    connector
-        .connect(server_name, stream)
-        .await
-        .map_err(|err| CoreError::Other(format!("TLS handshake failed: {err}")))
-}
-
-/// Verifier that accepts a certificate only if its SHA-256 fingerprint matches
-/// the pin from the pairing payload.
-#[derive(Debug)]
-struct PinnedVerifier {
-    expected: Fingerprint,
-}
-
-impl ServerCertVerifier for PinnedVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        let presented = Fingerprint::of_certificate(end_entity.as_ref());
-        if self.expected.matches(&presented) {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::InvalidCertificate(
-                rustls::CertificateError::ApplicationVerificationFailure,
-            ))
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &crypto_provider().signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &crypto_provider().signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        crypto_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
+// The pinned client lives in `bitfast-core` so the mobile bridge can use it
+// without depending on the server crate.
+pub use bitfast_core::tls::{
+    connect_pinned, crypto_provider, pinned_client_config, CERTIFICATE_NAME,
+};
 
 #[cfg(test)]
 mod tests {

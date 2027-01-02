@@ -21,7 +21,6 @@ qrcode = { workspace = true }
 include_dir = "0.7"
 dirs = { workspace = true }
 rustls = { workspace = true }
-tokio-rustls = { workspace = true }
 axum-server = { workspace = true }
 rcgen = { workspace = true }
 
