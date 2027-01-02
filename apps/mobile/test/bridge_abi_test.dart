@@ -1,7 +1,6 @@
 import 'dart:ffi';
 
 import 'package:bitfast_mobile/src/bridge/bindings.dart';
-import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Layout tests for the structs that cross the Rust/Dart boundary.
@@ -33,8 +32,8 @@ void main() {
   });
 
   // Field-by-field offsets are asserted on the Rust side instead
-  // (crates/bitfast-ffi/src/capi.rs) because this SDK does not expose
-  // `offsetOf`; the two numbers together pin the same layout from both ends.
+  // (crates/bitfast-ffi/src/capi.rs, `offset_of!`); the matching sizes below
+  // pin the same layout from both ends.
 
   test('status codes are stable and ordered', () {
     expect(TransferStatus.queued, 0);

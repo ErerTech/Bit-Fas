@@ -261,7 +261,12 @@ mod tests {
         let fingerprint = payload.fingerprint.as_ref().unwrap();
         assert_eq!(fingerprint.as_hex(), PIN);
         assert_eq!(payload.address(), "192.168.1.20:47823");
-        assert_eq!(payload.to_link(), native());
+        // The rebuilt link carries the normalized code, not the dashed one that
+        // was typed into the QR payload.
+        assert_eq!(
+            payload.to_link(),
+            native_link("192.168.1.20", 47823, "ABCDEFGHJKMN", PIN)
+        );
     }
 
     #[test]

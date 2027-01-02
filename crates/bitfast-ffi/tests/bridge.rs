@@ -77,11 +77,11 @@ impl Host {
     /// Approve whichever device is waiting, the way the host UI does.
     fn approve_pending(&self) -> bool {
         let session = &self.server().state().inner.session;
-        for device in session.pending_devices() {
-            session.approve(&device.id, true, true).expect("approval");
-            return true;
-        }
-        false
+        let Some(device) = session.pending_devices().into_iter().next() else {
+            return false;
+        };
+        session.approve(&device.id, true, true).expect("approval");
+        true
     }
 
     fn share(&self, name: &str, contents: &[u8]) -> String {
