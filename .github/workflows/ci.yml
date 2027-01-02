@@ -230,14 +230,29 @@ jobs:
           set -o pipefail
           flutter test 2>&1 | tee "$RUNNER_TEMP/fluttertest.log"
 
-      # Skipped when the runner image has no NDK. When it does, this is the only
-      # place the mobile .so is compiled for a phone CPU.
+      # The only place the mobile bridge is compiled for a phone CPU. Skipped with
+      # a notice when the runner image has no NDK, so a missing toolchain is
+      # visible in the log instead of silently passing.
       - name: Build the Rust bridge for Android (arm64)
-        if: ${{ env.ANDROID_NDK_HOME != '' }}
+        shell: bash
         run: |
-          cargo install cargo-ndk --locked --quiet
-          rustup target add aarch64-linux-android
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p bitfast-ffi
+          set -o pipefail
+          {
+            sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+            ndk="$(ls -d "$sdk"/ndk/* 2>/dev/null | tail -1)"
+            if [ -z "$ndk" ]; then
+              echo "::notice::No Android NDK on this runner; skipping the Android .so build."
+              exit 0
+            fi
+            echo "Using NDK: $ndk"
+            export ANDROID_NDK_HOME="$ndk"
+            cargo install cargo-ndk --locked --quiet
+            rustup target add aarch64-linux-android
+            cargo ndk -t arm64-v8a \
+              -o "$GITHUB_WORKSPACE/apps/mobile/android/app/src/main/jniLibs" \
+              build --release -p bitfast-ffi
+            ls -l "$GITHUB_WORKSPACE/apps/mobile/android/app/src/main/jniLibs/arm64-v8a"
+          } 2>&1 | tee "$RUNNER_TEMP/android.log"
 
       - name: Build the Android debug APK
         run: flutter build apk --debug
@@ -255,7 +270,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for log in "$RUNNER_TEMP"/analyze.log "$RUNNER_TEMP"/fluttertest.log; do
+          for log in "$RUNNER_TEMP"/analyze.log "$RUNNER_TEMP"/fluttertest.log "$RUNNER_TEMP"/android.log; do
             [ -f "$log" ] || continue
             keep=$(grep -vE '^ *(Resolving|Downloading|Got dependencies|Building)' "$log" | tail -40)
             [ -n "$keep" ] || continue
