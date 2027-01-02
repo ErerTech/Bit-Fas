@@ -17,7 +17,9 @@ npm run build                       # desktop bundle + phone bundle
 
 cd apps/mobile
 flutter analyze --no-fatal-infos    # blocking in CI (errors and warnings)
-flutter test                        # 27 tests: formatters, FFI layout, transfer state
+flutter test                        # 39 tests: formatters, FFI layout, transfer
+                                    # state, background-transfer policy + channel
+python3 scripts/check_platform_glue.py   # manifest, plist, installed platform glue
 ```
 
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
@@ -90,11 +92,20 @@ starts a **real** encrypted session with `bitfast-server` on loopback, then driv
   browser link, and the `#[repr(C)]` layout of every struct Dart mirrors
   (`BfFile` 32 bytes, `BfFileList` 16, `BfProgress` 72 on 64-bit).
 
-### Flutter (27 tests, no device)
+### Flutter (39 tests, no device)
 
 `flutter test` covers what does not need a phone: byte/speed/ETA formatting, the
 pairing-link classifier, FFI struct sizes and status codes, transfer-state
-mapping and progress fractions.
+mapping and progress fractions, plus the background-transfer policy (when to
+start, redraw and stop the Android service — with an injected clock, so the
+"at most every 500 ms and 1 %" rule is pinned) and the channel wrapper with a
+mocked `MethodChannel` (arguments, a missing plugin, a platform error).
+
+`scripts/check_platform_glue.py` parses the Android manifest and the iOS
+`Info.plist` and asserts the declarations the Dart side relies on: the
+`dataSync` foreground service, `POST_NOTIFICATIONS`, the wake lock, the camera
+and local-network usage strings, and — after `prepare_platforms.sh` — that the
+generated tree holds our copies instead of the `flutter create` defaults.
 
 ### Front-end (vitest, 32)
 
@@ -141,11 +152,22 @@ good:
 3. `cargo ndk -t arm64-v8a build --release -p bitfast-ffi` when the runner has an
    NDK, which is the only place the bridge is compiled for a phone CPU. It
    succeeded on Ubuntu's preinstalled NDK; the debug APK bundles the result.
-4. `flutter build apk --debug`, uploaded as `bit-fast-android-debug`.
+4. `flutter build apk --debug`, which compiles `MainActivity.kt` and
+   `TransferService.kt` for real, then a check that the **merged** manifest still
+   contains the service with `foregroundServiceType="dataSync"` and its
+   permissions. The APK is uploaded as `bit-fast-android-debug`.
 
 **Not covered:** an iOS build (needs macOS, Xcode and a signing identity), any
-run on a physical device, camera permissions, and the platform channel itself
-(no unit test can open a SAF picker or a `UIDocumentPickerViewController`).
+run on a physical device, camera permissions, the foreground service actually
+keeping a socket alive with the screen off, and the platform channel itself (no
+unit test can open a SAF picker, a `UIDocumentPickerViewController` or post a
+notification). The Swift in `AppDelegate.swift` is never compiled here; it is
+checked structurally and nothing more.
+
+**What replaces CI for those:** [DEVICE_TESTING.md](DEVICE_TESTING.md) — a
+15-check matrix for a human with a phone, with an empty results table to paste
+into the pull request. Nothing in this repository claims those checks pass until
+someone fills it in.
 
 ## Known gaps in this round
 

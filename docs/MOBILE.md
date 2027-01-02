@@ -90,17 +90,53 @@ during a foreground transfer with `isIdleTimerDisabled`.
 
 ## Background execution
 
-Neither platform guarantees a socket survives the app being suspended, so the app
-does not promise uninterrupted background transfers:
+The sockets, the chunk loop and the hashing all live in Rust, inside the app's
+process. So "can the transfer continue in the background" is really "will Android
+or iOS keep this process alive" — and the two answers are very different.
 
-- For a foreground transfer the screen is kept on (Android
-  `FLAG_KEEP_SCREEN_ON`, iOS `isIdleTimerDisabled`).
-- If the OS suspends the app anyway, the transfer fails with a resumable error and
-  the partial file stays on disk. Starting the same download again sends a
-  `Range` request from the byte count of the file already written; an upload asks
-  the host which chunks it already has.
+### Android: a foreground service
+
+`TransferService` (declared with `foregroundServiceType="dataSync"` and started
+over the `bitfast/background` channel) runs for exactly as long as a transfer is
+moving:
+
+- An ongoing notification shows the file name and a progress bar scaled to 1000
+  steps, because `setProgress` takes an `Int` and a 6 GB file overflows one.
+- A `PARTIAL_WAKE_LOCK` is held so the CPU does not park between chunks and stall
+  TCP until the next alarm.
+- The service is **not** `stopWithTask`, so swiping Bit-Fast out of the recents
+  list does not throw away a transfer that is nearly done.
+- It is `START_NOT_STICKY`: if the process dies, the Rust transfer died with it,
+  and a restarted service would show a notification for something that no longer
+  exists. The next download resumes from the bytes on disk instead.
+- With the service holding the process, the screen no longer has to stay on.
+
+Android 13+ needs `POST_NOTIFICATIONS` for the ongoing notification to be visible.
+The app asks when pairing succeeds; denying it hides the notification but does
+**not** stop the transfer. Android 12+ refuses to start a foreground service from
+the background, so the service is started from the UI while the app is in front —
+if the start fails anyway, Dart falls back to keeping the screen on and says so
+through `BackgroundTransferPolicy.isDisabled`.
+
+### iOS: about thirty seconds
+
+There is no equivalent. The app delegate asks for the extra execution time
+(`beginBackgroundTask`) when a transfer is active, which is usually enough to
+finish the last chunk, and stops asking when the app returns. `UIBackgroundModes`
+is deliberately *not* declared: `processing` would need a `BGProcessingTask` that
+reopens the socket and `fetch` is for short periodic work — declaring either
+would promise something the app does not do. A background `URLSession` transfer
+is the real fix and is listed in [FUTURE_WORK.md](FUTURE_WORK.md).
+
+### Either way
+
+- If the OS suspends the app, the transfer fails with a resumable error and the
+  partial file stays on disk. Starting the same download again sends a `Range`
+  request from the byte count of the file already written; an upload asks the host
+  which chunks it already has.
 - A paused transfer is not merely "not sending": the Rust task is parked on a
-  notify and holds no socket, so it can stay paused for hours.
+  notify and holds no socket, so it can stay paused for hours — and a pause
+  releases the foreground service, so no notification sits there for nothing.
 
 ## Platform limits, honestly stated
 
@@ -112,7 +148,8 @@ does not promise uninterrupted background transfers:
 | Camera | The QR scanner needs camera permission. The app is usable without it by pasting the link. |
 | Very large selections | Providers that report no size are refused rather than copied (see above). |
 | Android TV / Samsung / LG / DLNA / folder sync / mDNS / QUIC | Out of scope for this milestone. |
-| Background (screen off, app suspended) | Not promised; see above. |
+| Background transfers | Android: yes, via the `dataSync` foreground service (verified to build and package, never run on a phone). iOS: the ~30 s window above, nothing more. |
+| Foreground service verification | The Kotlin is compiled by `flutter build apk` and the merged manifest is asserted to contain the service in CI. Whether the service actually keeps a socket alive with the screen off is a **device check** — `docs/DEVICE_TESTING.md` T6/T13. |
 
 ## Local setup
 

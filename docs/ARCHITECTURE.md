@@ -88,6 +88,19 @@ Consequences:
 - Received files are never copied twice: one staging file, then a hard link to
   the final name (the staging file is unlinked straight afterwards).
 
+### Keeping a phone transfer alive
+
+The transfer loop runs on Rust threads inside the app process, so "does it
+continue in the background" reduces to "does the OS keep the process". Android
+gets a `dataSync` foreground service with an ongoing notification and a partial
+wake lock; Dart starts, redraws and stops it through `bitfast/background` and a
+small pure policy object, so the notification is redrawn at most every 500 ms and
+1 % of the file rather than on every poll. iOS gets the ~30 s window its app
+delegate asks for. Neither platform is asked to keep a *suspended* process
+working, and the resumable chunk protocol covers the rest. See
+[MOBILE.md](MOBILE.md) for the platform detail and [DEVICE_TESTING.md](DEVICE_TESTING.md)
+for the checks that need a phone.
+
 ## Mobile transfers
 
 `bitfast-ffi::client::MobileClient` owns a two-worker tokio runtime; every FFI
