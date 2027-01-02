@@ -278,20 +278,26 @@ impl HttpClient {
         headers: &[(&str, String)],
         body: Option<&[u8]>,
     ) -> Result<(u16, serde_json::Value, Option<String>)> {
-        let mut connection = self.send(method, path, headers, body).await?;
+        // A JSON body must be announced as JSON: the host's extractors reject a
+        // body without the content type, and that refusal is not JSON either.
+        // Chunk uploads use `send` directly, because those bodies are raw bytes.
+        let mut request_headers: Vec<(&str, String)> = headers.to_vec();
+        if body.is_some() {
+            request_headers.push(("Content-Type", "application/json".to_string()));
+        }
+        let mut connection = self.send(method, path, &request_headers, body).await?;
         let status = connection.status();
         let set_cookie = connection.header("set-cookie").map(str::to_string);
         let raw = connection.read_body().await?;
-        let value = if raw.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(&raw).map_err(|err| {
-                FfiError::Host(format!(
-                    "the host sent a reply this client cannot read: {err}"
-                ))
-            })?
-        };
-        Ok((status, value, set_cookie))
+        if raw.is_empty() {
+            return Ok((status, serde_json::Value::Null, set_cookie));
+        }
+        match serde_json::from_slice(&raw) {
+            Ok(value) => Ok((status, value, set_cookie)),
+            Err(err) => Err(FfiError::Host(format!(
+                "the host answered {status} with something that is not JSON: {err}"
+            ))),
+        }
     }
 }
 
