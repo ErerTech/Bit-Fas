@@ -73,14 +73,14 @@ void main() {
 
     test('ignores sub-percent movement however long it waits', () {
       final policy = BackgroundTransferPolicy(minimumInterval: Duration.zero);
-      policy.apply(<TransferSnapshot>[snapshot(total: 1_000_000)], Duration.zero);
+      policy.apply(<TransferSnapshot>[snapshot(total: 1000000)], Duration.zero);
       expect(
-        policy.apply(<TransferSnapshot>[snapshot(transferred: 5000, total: 1_000_000)],
+        policy.apply(<TransferSnapshot>[snapshot(transferred: 5000, total: 1000000)],
             const Duration(seconds: 30)),
         isNull,
       );
       final command = policy.apply(
-        <TransferSnapshot>[snapshot(transferred: 20000, total: 1_000_000)],
+        <TransferSnapshot>[snapshot(transferred: 20000, total: 1000000)],
         const Duration(seconds: 31),
       );
       expect(command?.call, BackgroundTransferCall.update);
@@ -164,8 +164,8 @@ void main() {
       await transfer.update(transferredBytes: 1024, totalBytes: 2048);
       await transfer.stop();
       expect(calls.map((call) => call.method).toList(), <String>['start', 'update', 'stop']);
-      expect(call_argument(calls[0]), <String, Object?>{'label': 'photo.jpg', 'totalBytes': 2048});
-      expect(call_argument(calls[1]),
+      expect(callArgument(calls[0]), <String, Object?>{'label': 'photo.jpg', 'totalBytes': 2048});
+      expect(callArgument(calls[1]),
           <String, Object?>{'transferredBytes': 1024, 'totalBytes': 2048});
     });
 
@@ -197,5 +197,5 @@ void main() {
   });
 }
 
-Map<String, Object?> call_argument(MethodCall call) =>
+Map<String, Object?> callArgument(MethodCall call) =>
     (call.arguments as Map<Object?, Object?>).cast<String, Object?>();
