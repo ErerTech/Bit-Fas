@@ -398,7 +398,7 @@ class BitfastBridge {
       final files = <RemoteFile>[];
       final entries = list.ref.files;
       for (var index = 0; index < count; index++) {
-        final entry = entries.elementAt(index).ref;
+        final entry = entries[index].ref;
         files.add(
           RemoteFile(
             id: _take(entry.id),

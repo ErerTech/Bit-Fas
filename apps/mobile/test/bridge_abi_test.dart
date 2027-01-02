@@ -1,6 +1,7 @@
 import 'dart:ffi';
 
 import 'package:bitfast_mobile/src/bridge/bindings.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Layout tests for the structs that cross the Rust/Dart boundary.

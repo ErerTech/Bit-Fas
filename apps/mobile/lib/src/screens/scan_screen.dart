@@ -52,7 +52,11 @@ class _ScanScreenState extends State<ScanScreen> {
           MobileScanner(
             controller: _controller,
             onDetect: _onDetect,
-            errorBuilder: (BuildContext context, MobileScannerException error) {
+            errorBuilder: (
+              BuildContext context,
+              MobileScannerException error,
+              Widget? child,
+            ) {
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),

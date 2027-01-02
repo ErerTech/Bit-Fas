@@ -93,7 +93,7 @@ async fn a_client_pinning_the_qr_fingerprint_completes_the_handshake() {
     let (server, root) = native_session("handshake").await;
     let info = server.info();
     let pin = Fingerprint::parse(info.certificate_fingerprint.as_deref().unwrap()).unwrap();
-    let address = format!("{}:{}", info.ip, info.port).parse().unwrap();
+    let address: std::net::SocketAddr = format!("{}:{}", info.ip, info.port).parse().unwrap();
 
     let mut stream = connect_pinned(address, &pin)
         .await
@@ -114,7 +114,7 @@ async fn a_client_pinning_the_qr_fingerprint_completes_the_handshake() {
 async fn a_client_pinning_a_different_certificate_is_rejected() {
     let (server, root) = native_session("mismatch").await;
     let info = server.info();
-    let address = format!("{}:{}", info.ip, info.port).parse().unwrap();
+    let address: std::net::SocketAddr = format!("{}:{}", info.ip, info.port).parse().unwrap();
 
     // A host that mints a different certificate: exactly what an attacker on the
     // LAN would present.
@@ -157,7 +157,7 @@ async fn the_browser_transport_stays_plain_http_and_unpinned() {
     assert!(info.pairing_link.starts_with("http://"));
 
     // Plain HTTP still answers on the same port, and no TLS is spoken there.
-    let address = format!("{}:{}", info.ip, info.port).parse().unwrap();
+    let address: std::net::SocketAddr = format!("{}:{}", info.ip, info.port).parse().unwrap();
     let mut plain = TcpStream::connect(address).await.unwrap();
     let response = http_get(&mut plain, "/api/v1/session", &info.manual_address).await;
     assert!(

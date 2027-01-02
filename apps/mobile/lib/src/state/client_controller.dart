@@ -99,10 +99,9 @@ class ClientController extends ChangeNotifier {
   ClientController._broken(
     String message, {
     FileAccess? fileAccess,
-    String deviceName = 'Bit-Fast phone',
+    this.deviceName = 'Bit-Fast phone',
   })  : _bridge = null,
         _fileAccess = fileAccess ?? FileAccess(),
-        deviceName = deviceName,
         _startupError = message;
 
   /// Pair with the host described by a QR link.
