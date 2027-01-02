@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bitfast_core::db::Db;
+use bitfast_core::pairing::{self, Transport};
 use bitfast_core::session::{SessionConfig, SessionStarted};
+use bitfast_core::tls::Fingerprint;
 use bitfast_core::tokens::now_ms;
 use bitfast_core::{CoreError, Result};
 use serde::Serialize;
@@ -15,6 +17,7 @@ use tokio::sync::oneshot;
 use crate::qr;
 use crate::routes;
 use crate::state::{AppState, StateSetup};
+use crate::tls::TlsIdentity;
 
 /// Default name shown to phones.
 pub const DEFAULT_HOST_NAME: &str = "Bit-Fast host";
@@ -41,6 +44,28 @@ pub struct ServerConfig {
     pub max_session_duration: Duration,
     /// Keep resume metadata in memory only (used by tests and `--ephemeral`).
     pub ephemeral_db: bool,
+    /// Which transport the session speaks.
+    ///
+    /// `Browser` is the plain-HTTP mode used by Chrome/Safari on the same LAN
+    /// and is explicitly unencrypted. `Native` serves the same API over TLS 1.3
+    /// with a certificate the client pins, and its QR payload carries the
+    /// fingerprint instead of an `http://` URL.
+    pub transport: TransportMode,
+}
+
+/// Transport a session is served over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportMode {
+    /// Plain HTTP for browser clients. Unencrypted by design.
+    Browser,
+    /// TLS 1.3 with a pinned, ephemeral certificate, for native app clients.
+    Native,
+}
+
+impl TransportMode {
+    pub fn is_encrypted(self) -> bool {
+        matches!(self, TransportMode::Native)
+    }
 }
 
 impl ServerConfig {
@@ -56,6 +81,7 @@ impl ServerConfig {
             chunk_size: bitfast_core::DEFAULT_CHUNK_SIZE,
             max_session_duration: Duration::from_secs(12 * 60 * 60),
             ephemeral_db: false,
+            transport: TransportMode::Browser,
         }
     }
 }
@@ -81,8 +107,13 @@ pub struct SessionInfo {
     pub incoming_dir: String,
     pub started_at_ms: u64,
     pub session_expires_at_ms: u64,
-    /// This release is HTTP only; the UI must say so.
+    /// True only when the session is served over TLS 1.3.
     pub encrypted: bool,
+    /// SHA-256 of the session certificate, hex. `Some` in native mode only: this
+    /// is the value native clients pin and browsers cannot use.
+    pub certificate_fingerprint: Option<String>,
+    /// `bitfast://pair?...` link for native clients. `Some` in native mode only.
+    pub native_pairing_link: Option<String>,
 }
 
 /// Build the shared state (DB, upload manager, recovery) without serving yet.
@@ -99,6 +130,7 @@ pub fn prepare_state(config: &ServerConfig) -> Result<AppState> {
         chunk_size: config.chunk_size,
         auto_accept_uploads: config.auto_accept_uploads,
         pairing_ttl: config.pairing_ttl,
+        transport_encrypted: config.transport.is_encrypted(),
     })?;
     let report = state.inner.uploads.recover()?;
     if report.interrupted > 0 || report.dropped > 0 {
@@ -126,9 +158,17 @@ pub struct LanServer {
     state: AppState,
     info: Mutex<SessionInfo>,
     config: ServerConfig,
-    stop_tx: Mutex<Option<oneshot::Sender<()>>>,
+    shutdown: Mutex<Option<ShutdownHandle>>,
     serve_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     watchdog: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+/// How the listener is asked to stop, per transport.
+enum ShutdownHandle {
+    /// `axum::serve` with a graceful-shutdown future.
+    Browser(oneshot::Sender<()>),
+    /// `axum-server` keeps its own handle.
+    Native(axum_server::Handle),
 }
 
 impl LanServer {
@@ -167,6 +207,10 @@ impl LanServer {
             &started.pairing_code,
             started.pairing_expires_at_ms,
             info.started_at_ms,
+            info.certificate_fingerprint
+                .as_deref()
+                .and_then(|hex| Fingerprint::parse(hex).ok())
+                .as_ref(),
         )?;
         *info = refreshed.clone();
         Ok(refreshed)
@@ -177,12 +221,19 @@ impl LanServer {
         // Each guard is released before the next await: a std::sync::MutexGuard
         // is not Send, so holding one across an await point makes the whole
         // future non-Send (the Tauri command that awaits this would not compile).
-        let stop_tx = {
-            let mut guard = self.stop_tx.lock().unwrap_or_else(|err| err.into_inner());
+        let shutdown = {
+            let mut guard = self.shutdown.lock().unwrap_or_else(|err| err.into_inner());
             guard.take()
         };
-        if let Some(tx) = stop_tx {
-            let _ = tx.send(());
+        match shutdown {
+            Some(ShutdownHandle::Browser(tx)) => {
+                let _ = tx.send(());
+            }
+            Some(ShutdownHandle::Native(handle)) => {
+                // Give in-flight handshakes a moment, then drop the listener.
+                handle.graceful_shutdown(Some(Duration::from_millis(250)));
+            }
+            None => {}
         }
         let serve_task = {
             let mut guard = self
@@ -222,15 +273,64 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
     let state = prepare_state(&config)?;
 
     let requested = SocketAddr::new(config.bind_ip, config.port);
-    let listener = tokio::net::TcpListener::bind(requested)
-        .await
-        .map_err(|err| {
-            CoreError::Other(format!(
-            "could not listen on {requested}: {err}. Another app may be using this port, or the \
-             firewall blocks it."
-        ))
-        })?;
-    let address = listener.local_addr()?;
+    let app = routes::router(state.clone());
+
+    // Both transports serve the same router; only the listener differs.
+    let (address, identity, shutdown, serve_task) = match config.transport {
+        TransportMode::Browser => {
+            let listener = tokio::net::TcpListener::bind(requested)
+                .await
+                .map_err(|err| listen_error(requested, err))?;
+            let address = listener.local_addr()?;
+            let (stop_tx, stop_rx) = oneshot::channel::<()>();
+            let task = tokio::spawn(async move {
+                let served = axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(async move {
+                    let _ = stop_rx.await;
+                })
+                .await;
+                if let Err(err) = served {
+                    tracing::error!(error = %err, "the LAN server stopped with an error");
+                }
+            });
+            (address, None, ShutdownHandle::Browser(stop_tx), task)
+        }
+        TransportMode::Native => {
+            // A std listener so `axum-server` can take it over; binding first
+            // means `local_addr` reports the real port even when port 0 was
+            // requested.
+            let listener = std::net::TcpListener::bind(requested)
+                .map_err(|err| listen_error(requested, err))?;
+            listener.set_nonblocking(true).map_err(|err| {
+                CoreError::Other(format!("could not configure the listener: {err}"))
+            })?;
+            let address = listener.local_addr()?;
+
+            let identity = TlsIdentity::generate(&config.host_name, &address.ip().to_string())?;
+            let rustls_config =
+                axum_server::tls_rustls::RustlsConfig::from_config(identity.server_config()?);
+            let handle = axum_server::Handle::new();
+            let serve_handle = handle.clone();
+            let task = tokio::spawn(async move {
+                let served = axum_server::from_tcp_rustls(listener, rustls_config)
+                    .handle(serve_handle)
+                    .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+                    .await;
+                if let Err(err) = served {
+                    tracing::error!(error = %err, "the TLS server stopped with an error");
+                }
+            });
+            (
+                address,
+                Some(identity),
+                ShutdownHandle::Native(handle),
+                task,
+            )
+        }
+    };
 
     let started = begin_session(&state, &config)?;
     let info = compose_info(
@@ -241,23 +341,8 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
         &started.pairing_code,
         started.pairing_expires_at_ms,
         now_ms(),
+        identity.as_ref().map(TlsIdentity::fingerprint),
     )?;
-
-    let app = routes::router(state.clone());
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let serve_task = tokio::spawn(async move {
-        let served = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            let _ = stop_rx.await;
-        })
-        .await;
-        if let Err(err) = served {
-            tracing::error!(error = %err, "the LAN server stopped with an error");
-        }
-    });
 
     // Sessions expire on their own so a forgotten host does not stay reachable.
     let watchdog = {
@@ -282,10 +367,17 @@ pub async fn start_session(config: ServerConfig) -> Result<LanServer> {
         state,
         info: Mutex::new(info),
         config,
-        stop_tx: Mutex::new(Some(stop_tx)),
+        shutdown: Mutex::new(Some(shutdown)),
         serve_task: Mutex::new(Some(serve_task)),
         watchdog: Mutex::new(Some(watchdog)),
     })
+}
+
+fn listen_error(requested: SocketAddr, err: std::io::Error) -> CoreError {
+    CoreError::Other(format!(
+        "could not listen on {requested}: {err}. Another app may be using this port, or the \
+         firewall blocks it."
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -297,14 +389,30 @@ fn compose_info(
     pairing_code: &str,
     pairing_expires_at_ms: u64,
     started_at_ms: u64,
+    fingerprint: Option<&Fingerprint>,
 ) -> Result<SessionInfo> {
-    let pairing_link = qr::pairing_url(ip, port, pairing_code);
+    // Native sessions encode the pinned fingerprint; browser sessions encode a
+    // plain http:// link and carry no pin at all.
+    let native_pairing_link =
+        fingerprint.map(|pin| pairing::native_link(ip, port, pairing_code, pin.as_hex()));
+    let pairing_link = match &native_pairing_link {
+        Some(link) => link.clone(),
+        None => qr::pairing_url(ip, port, pairing_code),
+    };
+    let transport = if fingerprint.is_some() {
+        Transport::NativeTls
+    } else {
+        Transport::Browser
+    };
     Ok(SessionInfo {
         session_id: session_id.to_string(),
         host_name: config.host_name.clone(),
         ip: ip.to_string(),
         port,
-        url: qr::base_url(ip, port),
+        url: match transport {
+            Transport::NativeTls => format!("https://{ip}:{port}"),
+            Transport::Browser => qr::base_url(ip, port),
+        },
         manual_address: format!("{ip}:{port}"),
         pairing_code: pairing_code.to_string(),
         qr_svg: qr::qr_svg(&pairing_link)?,
@@ -314,6 +422,8 @@ fn compose_info(
         incoming_dir: config.incoming_dir.display().to_string(),
         started_at_ms,
         session_expires_at_ms: started_at_ms + config.max_session_duration.as_millis() as u64,
-        encrypted: false,
+        encrypted: transport.is_encrypted(),
+        certificate_fingerprint: fingerprint.map(|pin| pin.as_hex().to_string()),
+        native_pairing_link,
     })
 }

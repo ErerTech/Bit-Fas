@@ -3,16 +3,23 @@
 ## Commands
 
 ```bash
-cargo test -p bitfast-core          # 108 unit tests, no network, no Tauri
-cargo test -p bitfast-server        # 23 unit + 15 HTTP integration tests
+cargo test -p bitfast-core          # 122 unit tests, no network, no Tauri
+cargo test -p bitfast-server        # 27 unit + 19 HTTP/TLS integration tests
+cargo test -p bitfast-ffi           # 5 unit + 10 bridge integration tests (TLS, files)
 cargo test --workspace              # everything, including the Tauri crate's build
 cargo fmt --all -- --check          # blocking in CI: run `cargo fmt --all` first
-cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+cargo clippy -p bitfast-core -p bitfast-server -p bitfast-ffi --all-targets -- -D warnings
 
 cd apps/desktop
 npm run typecheck                   # tsc --noEmit over both front-ends and tests
 npm test                            # vitest run: 32 tests
 npm run build                       # desktop bundle + phone bundle
+
+cd apps/mobile
+flutter analyze --no-fatal-infos    # blocking in CI (errors and warnings)
+flutter test                        # 39 tests: formatters, FFI layout, transfer
+                                    # state, background-transfer policy + channel
+python3 scripts/check_platform_glue.py   # manifest, plist, installed platform glue
 ```
 
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
@@ -64,6 +71,42 @@ exercised:
 14. `uploads_of_other_devices_are_invisible`
 15. `a_zero_byte_upload_downloads_as_an_empty_file` (zero-length body, `HEAD` length 0, `416` on every range)
 
+### `bitfast-ffi` (unit 5 + bridge integration 10)
+
+The bridge suite is the mobile app's end-to-end proof without a phone. Each test
+starts a **real** encrypted session with `bitfast-server` on loopback, then drives
+`MobileClient` exactly as Flutter does:
+
+- the pairing link carries the fingerprint the host actually presents, and a link
+  with a different pin never completes the handshake;
+- a plain `http://` browser link is refused before any connection is attempted;
+- pairing approves the device, lists the host's files, and downloads one, byte for
+  byte, with the BLAKE3 the Rust side computed while writing;
+- a download resumes from a partial file and still ends up identical;
+- an upload by path is verified against the host's own BLAKE3, and an upload by
+  **file descriptor** (the Android/iOS path) lands intact;
+- pause/cancel are bridged to the transfer and the reported state is `Paused`
+  then `Cancelled`, with speed and ETA cleared;
+- unknown transfer ids return errors instead of panicking;
+- `capi` unit tests cover the string helpers, the ABI version, the refusal of a
+  browser link, and the `#[repr(C)]` layout of every struct Dart mirrors
+  (`BfFile` 32 bytes, `BfFileList` 16, `BfProgress` 72 on 64-bit).
+
+### Flutter (39 tests, no device)
+
+`flutter test` covers what does not need a phone: byte/speed/ETA formatting, the
+pairing-link classifier, FFI struct sizes and status codes, transfer-state
+mapping and progress fractions, plus the background-transfer policy (when to
+start, redraw and stop the Android service — with an injected clock, so the
+"at most every 500 ms and 1 %" rule is pinned) and the channel wrapper with a
+mocked `MethodChannel` (arguments, a missing plugin, a platform error).
+
+`scripts/check_platform_glue.py` parses the Android manifest and the iOS
+`Info.plist` and asserts the declarations the Dart side relies on: the
+`dataSync` foreground service, `POST_NOTIFICATIONS`, the wake lock, the camera
+and local-network usage strings, and — after `prepare_platforms.sh` — that the
+generated tree holds our copies instead of the `flutter create` defaults.
+
 ### Front-end (vitest, 32)
 
 | File | Covers |
@@ -98,6 +141,33 @@ good:
 - [ ] Try a filename with `../`, a reserved Windows name, an emoji and a 300
       character name; confirm the received file name is safe and readable.
 - [ ] Two phones at the same time: one cannot see or resume the other's uploads.
+
+## The mobile CI job
+
+`.github/workflows/ci.yml` runs a `flutter` job on every pull request:
+
+1. `prepare_platforms.sh` generates `android/`+`ios/` and installs the file-picker
+   glue this repository owns.
+2. `flutter pub get`, `flutter analyze --no-fatal-infos`, `flutter test`.
+3. `cargo ndk -t arm64-v8a build --release -p bitfast-ffi` when the runner has an
+   NDK, which is the only place the bridge is compiled for a phone CPU. It
+   succeeded on Ubuntu's preinstalled NDK; the debug APK bundles the result.
+4. `flutter build apk --debug`, which compiles `MainActivity.kt` and
+   `TransferService.kt` for real, then a check that the **merged** manifest still
+   contains the service with `foregroundServiceType="dataSync"` and its
+   permissions. The APK is uploaded as `bit-fast-android-debug`.
+
+**Not covered:** an iOS build (needs macOS, Xcode and a signing identity), any
+run on a physical device, camera permissions, the foreground service actually
+keeping a socket alive with the screen off, and the platform channel itself (no
+unit test can open a SAF picker, a `UIDocumentPickerViewController` or post a
+notification). The Swift in `AppDelegate.swift` is never compiled here; it is
+checked structurally and nothing more.
+
+**What replaces CI for those:** [DEVICE_TESTING.md](DEVICE_TESTING.md) — a
+15-check matrix for a human with a phone, with an empty results table to paste
+into the pull request. Nothing in this repository claims those checks pass until
+someone fills it in.
 
 ## Known gaps in this round
 

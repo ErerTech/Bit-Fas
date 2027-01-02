@@ -35,6 +35,8 @@ struct Args {
     share: Vec<PathBuf>,
     auto_accept: bool,
     ephemeral: bool,
+    /// Serve TLS 1.3 for the native mobile app instead of plain HTTP.
+    native_tls: bool,
 }
 
 impl Default for Args {
@@ -48,6 +50,7 @@ impl Default for Args {
             share: Vec::new(),
             auto_accept: false,
             ephemeral: false,
+            native_tls: false,
         }
     }
 }
@@ -79,6 +82,7 @@ fn parse_args() -> Result<Option<Args>, String> {
                     .push(PathBuf::from(raw.next().ok_or("--share needs a path")?));
             }
             "--auto-accept" => args.auto_accept = true,
+            "--native" => args.native_tls = true,
             "--ephemeral" => args.ephemeral = true,
             "--help" | "-h" => {
                 print_help();
@@ -95,7 +99,8 @@ fn print_help() {
         "bitfast-dev — headless Bit-Fast host\n\n\
          USAGE:\n  \
          bitfast-dev [--bind IP] [--port PORT] [--host-name NAME]\n              \
-         [--incoming DIR] [--db FILE] [--share FILE]... [--auto-accept] [--ephemeral]\n\n\
+         [--incoming DIR] [--db FILE] [--share FILE]... [--auto-accept] [--ephemeral]\n              \
+         [--native]\n\n\
          OPTIONS:\n  \
          --bind IP        LAN address to listen on (default: auto-detect)\n  \
          --port PORT      TCP port (default: {DEFAULT_PORT}, 0 = any free port)\n  \
@@ -103,7 +108,8 @@ fn print_help() {
          --incoming DIR   Where completed uploads are stored\n  \
          --db FILE        SQLite resume database\n  \
          --auto-accept    Accept uploads from approved devices automatically\n  \
-         --ephemeral      Keep resume metadata in memory only"
+         --ephemeral      Keep resume metadata in memory only\n  \
+         --native         Serve TLS 1.3 with a pinned certificate (mobile app only)"
     );
 }
 
@@ -146,6 +152,9 @@ async fn run() -> Result<(), String> {
     config.host_name = args.host_name;
     config.auto_accept_uploads = args.auto_accept;
     config.ephemeral_db = args.ephemeral;
+    if args.native_tls {
+        config.transport = bitfast_server::server::TransportMode::Native;
+    }
 
     println!(
         "Bit-Fast {} (protocol {})",
@@ -390,14 +399,32 @@ fn spawn_event_printer(mut events: tokio::sync::broadcast::Receiver<HostEvent>) 
 
 fn print_pairing(info: &SessionInfo) {
     println!("\n{}", info.qr_terminal);
-    println!("Open on your phone: {}", info.url);
+    if info.encrypted {
+        println!("Scan with the Bit-Fast app: {}", info.pairing_link);
+        println!(
+            "Address:                    {} (TLS 1.3)",
+            info.manual_address
+        );
+        if let Some(fingerprint) = &info.certificate_fingerprint {
+            println!("Pinned certificate:         {fingerprint}");
+        }
+    } else {
+        println!("Open on your phone: {}", info.url);
+    }
     println!("Pairing code:       {}", group_code(&info.pairing_code));
     let remaining = info
         .pairing_expires_at_ms
         .saturating_sub(bitfast_core::tokens::now_ms())
         / 1000;
     println!("Code expires in {remaining}s (the QR code already contains it).");
-    println!("Plain HTTP on your LAN: not encrypted. Use a network you trust.\n");
+    if info.encrypted {
+        println!(
+            "Encrypted session: the mobile app pins the certificate above. Browsers \
+             cannot verify it, so this session is for the app only.\n"
+        );
+    } else {
+        println!("Plain HTTP on your LAN: not encrypted. Use a network you trust.\n");
+    }
 }
 
 fn group_code(code: &str) -> String {

@@ -24,9 +24,53 @@
       └────────────────────────────────────────────────────────┘
 ```
 
+The native mobile client adds a fourth piece:
+
+```
+┌────────────────────────────────────────┐
+│ apps/mobile — Flutter (Dart)           │
+│  screens, ClientController, dart:ffi   │
+└───────────────┬────────────────────────┘
+                │ paths, file descriptors, transfer ids,
+                │ progress structs — never file bytes
+                ▼
+┌────────────────────────────────────────┐
+│ crates/bitfast-ffi                     │
+│  client.rs  safe Rust API + transfers  │
+│  http.rs    HTTP/1.1 over pinned TLS   │
+│  capi.rs    extern "C" surface         │
+└───────────────┬────────────────────────┘
+                │ bitfast_core::tls (pin) + tokio-rustls
+                ▼
+      host: bitfast-server over TLS 1.3
+```
+
 `bitfast-core` never imports `axum`, and `bitfast-server` never contains
-transfer logic. That split is what lets the core suite run 102 tests without a
+transfer logic. That split is what lets the core suite run its tests without a
 socket.
+
+## Transports
+
+The same router is served over one of two listeners, chosen when the session
+starts (`ServerConfig::transport`):
+
+| Mode | Listener | QR payload | Encryption |
+| --- | --- | --- | --- |
+| `Browser` | `axum::serve` on a tokio `TcpListener` | `http://ip:port/#p=CODE` | none (documented as such everywhere) |
+| `Native` | `axum-server` + `tokio-rustls`, TLS 1.3 only | `bitfast://pair?ip=…&port=…&code=…&fp=…` | pinned self-signed certificate |
+
+Minting happens per session (`bitfast-server/src/tls.rs`): `rcgen` creates a
+certificate for the host name and LAN address, the fingerprint goes into
+`SessionInfo` and into the QR code, and rustls is configured with
+`with_protocol_versions(&[TLS13])` plus the ring provider. The client half
+(`bitfast-core/src/tls.rs`) is a `ServerCertVerifier` that accepts exactly one
+fingerprint, so no certificate authority, hostname check or expiry window is
+involved. Both modes share pairing, approval, permissions, CSRF and rate limits;
+only the wire changes.
+
+The two modes never share a listener. A browser cannot verify a self-signed
+certificate without an interstitial the project refuses to normalise, so an
+encrypted session is for the app, and the UI says exactly that.
 
 ## The one rule that shapes everything
 
@@ -43,6 +87,38 @@ Consequences:
 - Downloads: the server seeks to the offset and copies in 64 KiB frames.
 - Received files are never copied twice: one staging file, then a hard link to
   the final name (the staging file is unlinked straight afterwards).
+
+### Keeping a phone transfer alive
+
+The transfer loop runs on Rust threads inside the app process, so "does it
+continue in the background" reduces to "does the OS keep the process". Android
+gets a `dataSync` foreground service with an ongoing notification and a partial
+wake lock; Dart starts, redraws and stops it through `bitfast/background` and a
+small pure policy object, so the notification is redrawn at most every 500 ms and
+1 % of the file rather than on every poll. iOS gets the ~30 s window its app
+delegate asks for. Neither platform is asked to keep a *suspended* process
+working, and the resumable chunk protocol covers the rest. See
+[MOBILE.md](MOBILE.md) for the platform detail and [DEVICE_TESTING.md](DEVICE_TESTING.md)
+for the checks that need a phone.
+
+## Mobile transfers
+
+`bitfast-ffi::client::MobileClient` owns a two-worker tokio runtime; every FFI
+call returns immediately and the UI polls. A transfer is an `Arc<Transfer>` in a
+map keyed by id:
+
+- **Progress** is throttled in Rust (`ProgressThrottle`, 150 ms). The snapshot
+  holds `transfer_id`, `name`, direction, status, bytes, total, measured speed
+  and ETA — nothing else, in particular no paths and no tokens.
+- **Pause** parks the task on a notify and sets the snapshot to `Paused`; the
+  partial file stays on disk and no socket is held.
+- **Resume** continues from the byte count of the file on disk (download, via
+  `Range`) or from the host's `missing_chunks` (upload).
+- **Cancel** drops the task; the partial download remains for a later resume.
+- **Checksums**: an upload's first pass hashes what it reads and the host's
+  `complete` response is compared against it; a resumed upload relies on the
+  host's own BLAKE3. A resumed download reports no checksum because the file was
+  assembled from two passes.
 
 ## Upload lifecycle
 

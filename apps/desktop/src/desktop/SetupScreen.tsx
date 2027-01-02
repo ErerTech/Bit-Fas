@@ -12,6 +12,7 @@ interface SetupScreenProps {
     hostName: string,
     incomingDir: string,
     autoAccept: boolean,
+    nativeTls: boolean,
   ) => void;
   onChooseFolder: () => Promise<string | null>;
 }
@@ -31,6 +32,7 @@ export function SetupScreen({
   const [hostName, setHostName] = useState('Bit-Fast host');
   const [incomingDir, setIncomingDir] = useState(defaultIncomingDir);
   const [autoAccept, setAutoAccept] = useState(false);
+  const [nativeTls, setNativeTls] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export function SetupScreen({
       return;
     }
     setProblem(null);
-    onStart(bindIp, parsed, hostName.trim(), incomingDir.trim(), autoAccept);
+    onStart(bindIp, parsed, hostName.trim(), incomingDir.trim(), autoAccept, nativeTls);
   };
 
   return (
@@ -180,6 +182,23 @@ export function SetupScreen({
             <span className="mt-1 block text-xs text-ink-500">
               Off by default: you see each file name and size before it is accepted. Even with this
               on, a device must still be approved before it can send anything.
+            </span>
+          </span>
+        </label>
+
+        <label className="mt-3 flex items-start gap-3 rounded-xl border border-ink-200 p-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-brand-600"
+            checked={nativeTls}
+            onChange={(event) => setNativeTls(event.target.checked)}
+          />
+          <span>
+            <span className="font-semibold">Serve this session encrypted (TLS 1.3)</span>
+            <span className="mt-1 block text-xs text-ink-500">
+              For the Bit-Fast mobile app only: the QR carries the certificate fingerprint the app
+              pins. Browsers cannot verify a self-signed certificate, so leave this off for
+              phone-browser transfers.
             </span>
           </span>
         </label>

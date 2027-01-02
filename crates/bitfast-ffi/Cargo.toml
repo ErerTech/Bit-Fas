@@ -1,0 +1,27 @@
+[package]
+name = "bitfast-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bit-Fast mobile bridge: a narrow FFI surface over bitfast-core for the Flutter client."
+repository.workspace = true
+
+[lib]
+name = "bitfast_ffi"
+# `cdylib` for Android (`libbitfast_ffi.so`) and iOS, `staticlib` for the iOS
+# app bundle, `rlib` so the Rust tests can call the safe API directly.
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+bitfast-core = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+blake3 = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bitfast-server = { workspace = true }
+tempfile = { workspace = true }

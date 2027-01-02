@@ -31,6 +31,7 @@ before you rely on it — it says exactly what was executed and what was not.
 - [Firewall and Wi-Fi troubleshooting](#firewall-and-wi-fi-troubleshooting)
 - [Benchmarking](#benchmarking)
 - [Tests](#tests)
+- [Mobile app (Flutter + Rust)](docs/MOBILE.md)
 - [Local smoke test](docs/LOCAL_SMOKE_TEST.md)
 - [Verification status](#verification-status)
 - [Project layout](#project-layout)
@@ -50,6 +51,7 @@ before you rely on it — it says exactly what was executed and what was not.
 | Upload files | The phone picks files, announces name and size, waits for your approval (or auto-accepts if you turned that on), then sends 8 MiB chunks that are written straight into a staging file. |
 | Progress | Live bytes, speed and ETA on both sides, sampled every 150 ms by the host. |
 | Pause / cancel | The phone can pause and resume, cancel, and resume again after a reload, a browser restart or a host restart. You can decline, cancel or revoke at any time. |
+| Encrypted sessions | Starting a session with “Serve this session encrypted” switches the same API to TLS 1.3 with a certificate minted per session. Its SHA-256 fingerprint goes into the QR code, and the mobile app pins it: a different certificate fails the handshake before any data moves. Browser clients keep the plain-HTTP mode and the UI says so. |
 | Integrity | The finished upload is checked for exact size and BLAKE3 checksum, then hard-linked to its final name — the bytes are already complete, so the name never shows a partial file. Downloads are in place from the start, so nothing is copied twice. |
 | Safe handling | Names are sanitised, path traversal is blocked, existing files are never overwritten, and only files you explicitly shared are reachable. |
 
@@ -256,15 +258,21 @@ outperform many small ones.
 ## Tests
 
 ```bash
-# Rust: 108 unit tests in bitfast-core, 23 unit + 15 HTTP integration tests in bitfast-server
-cargo test -p bitfast-core -p bitfast-server
+# Rust: bitfast-core unit tests, bitfast-server unit + HTTP integration tests,
+# and the mobile bridge suite (real TLS session, real downloads and uploads)
+cargo test -p bitfast-core -p bitfast-server -p bitfast-ffi
 cargo fmt --all -- --check
-cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+cargo clippy -p bitfast-core -p bitfast-server -p bitfast-ffi --all-targets -- -D warnings
 
 # Front-end: type check, then 32 unit tests
 cd apps/desktop
 npm run typecheck
 npm test
+
+# Mobile app: analyse, then the pure-Dart tests (formatters, FFI struct layouts)
+cd apps/mobile
+flutter analyze --no-fatal-infos
+flutter test
 ```
 
 What the tests cover (mapped to the requirements): pairing-code expiry and
@@ -286,11 +294,18 @@ Honest summary of what was executed where, for this commit:
 | Area | Status |
 | --- | --- |
 | Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. macOS builds and the Tauri window are **not** covered. |
-| Rust tests on Windows | `cargo test -p bitfast-core -p bitfast-server` (108 core unit + 23 server unit + 15 HTTP integration) and `cargo build -p bitfast-server --bin bitfast-dev` pass on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there, so a Windows *desktop app* is still unverified. |
-| Rust test suites | 108 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — run on Linux and on Windows in CI. |
+| Rust tests on Windows | `cargo test -p bitfast-core -p bitfast-server -p bitfast-ffi` (122 core unit + 27 server unit + 19 HTTP/TLS integration + 5 bridge unit + 9 bridge integration) and `cargo build -p bitfast-server --bin bitfast-dev` pass on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there, so a Windows *desktop app* is still unverified. |
+| Rust test suites | 122 `bitfast-core` unit, 27 `bitfast-server` unit, 19 HTTP/TLS integration, 5 `bitfast-ffi` unit and 10 bridge integration tests (real socket, real files, real TLS handshakes) — run on Linux and on Windows in CI. |
+| TLS pinning | `bitfast-core` fingerprint parsing/matching tests, `bitfast-server` tests that run a **real** TLS handshake (pinned success, mismatched pin rejected) and a companion test proving the browser transport stays plain HTTP. |
+| Mobile bridge end to end | `crates/bitfast-ffi/tests/bridge.rs` starts an encrypted session, pairs, downloads, resumes, uploads by path and by file descriptor, and pauses/cancels — all through the same API the Flutter app calls. |
+| Flutter app | `flutter analyze` (errors and warnings blocking), 39 `flutter test` cases, the platform-glue check, an arm64 `libbitfast_ffi.so` cross-build and a debug APK — all in CI. |
+| Android background transfers | `TransferService` (`foregroundServiceType="dataSync"`) is compiled by `flutter build apk` and asserted present in the **merged** manifest. Whether it really keeps a socket alive with the screen off is untested — that is `docs/DEVICE_TESTING.md` T6/T13. |
+| Flutter on a phone | **Not verified.** No device, no camera, no SAF picker, no notification ever posted, and no iOS build in this environment. `docs/DEVICE_TESTING.md` is the 15-check matrix for whoever has the hardware. |
+| iOS | **Not built.** Requires macOS with Xcode and a signing identity; nothing here can produce that binary. |
 | Front-end type check | `tsc --noEmit` — passed locally and in CI. |
 | Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
 | Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
+| Encrypted sessions | The host mints a certificate per session and serves the same API over TLS 1.3; the desktop checkbox, the fingerprint panel and the `bitfast-dev --native` flag all path into the same code. The desktop UI itself was only type-checked, not clicked through. |
 | Formatting | The tree is rustfmt-clean and CI is **blocking** on `cargo fmt --all -- --check` (passing). Note that the formatter itself was run through the rustfmt wasm port (`@dprint/rustfmt`) in the authoring environment, which has no Rust toolchain; the blocking check in CI is the authority. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |
@@ -301,10 +316,16 @@ Honest summary of what was executed where, for this commit:
 crates/bitfast-core/        protocol-independent logic
   sanitize, tokens, chunks, range, progress, fsutil, checksum
   shared, session, db (SQLite), uploads, events, error
-crates/bitfast-server/      axum HTTP server + embedded phone client
+crates/bitfast-ffi/         mobile bridge: C ABI + safe Rust client for the app
+  client (pairing, transfers, progress), http (pinned HTTP/1.1), capi (extern "C")
+crates/bitfast-server/      axum HTTP/TLS server + embedded phone client
   net, qr, assets, auth, state, server, paths, routes/*
   src/bin/bitfast-dev.rs    headless host with a terminal control loop
   mobile-web/               built phone client (generated by npm run build:mobile)
+apps/mobile/                Flutter client (dart:ffi over bitfast-ffi)
+  lib/                      screens, controller, bindings
+  platform/                 Android SAF + foreground service, iOS security-scoped
+                            glue: the hand-written edge the script installs
 apps/desktop/               Tauri v2 + React host window
   src/                      host UI (setup, devices, shared files, transfers)
   mobile/                   the page served to phones
@@ -319,11 +340,13 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Not in this release
 
-Documented as future work, not stubbed: native Flutter apps, Android TV /
-Smart TV clients, folder sync, QUIC transport, automatic device discovery
-(mDNS), zero-copy/`sendfile` paths, resumable downloads driven from the phone
-UI beyond the browser's own resume, TLS/HTTPS mode, and background transfers in
-a native iOS/Android client. See [docs/FUTURE_WORK.md](docs/FUTURE_WORK.md).
+Documented as future work, not stubbed: Android TV / Smart TV clients, folder
+sync, QUIC transport, automatic device discovery (mDNS), zero-copy/`sendfile`
+paths, DLNA casting, and background transfers on iOS (Android has them via a
+foreground service; iOS needs a background `URLSession`)
+(suspended apps lose their sockets; the mobile client resumes from the last
+chunk instead). The native Flutter client itself is described in
+[docs/MOBILE.md](docs/MOBILE.md). See [docs/FUTURE_WORK.md](docs/FUTURE_WORK.md).
 
 ## License
 

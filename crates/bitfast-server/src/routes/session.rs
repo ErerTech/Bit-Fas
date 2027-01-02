@@ -12,9 +12,9 @@ use crate::state::AppState;
 /// How the phone is talking to the host, and what that means for privacy.
 #[derive(Debug, Serialize)]
 pub struct TransportInfo {
-    /// Always `"http"` in this release.
+    /// `"http"` for browser sessions, `"tls13-pinned"` for native sessions.
     pub mode: &'static str,
-    /// HTTP on a LAN is not encrypted; say so instead of pretending.
+    /// Plain HTTP on a LAN is not encrypted; say so instead of pretending.
     pub encrypted: bool,
     pub warning: &'static str,
 }
@@ -44,6 +44,11 @@ const HTTP_WARNING: &str = "This page is served over plain HTTP on your local ne
 Traffic is not encrypted. Use it only on a network you trust, and avoid sensitive files \
 on public or shared Wi-Fi.";
 
+const TLS_WARNING: &str = "This session is served over TLS 1.3 with a certificate the \
+native app pins. Browsers cannot verify this certificate: if you opened this page in a \
+browser, your connection is only as trustworthy as the certificate warning you clicked \
+through.";
+
 pub async fn describe(
     State(state): State<AppState>,
     Extension(device): Extension<DeviceAuth>,
@@ -61,10 +66,18 @@ pub async fn describe(
             can_upload: device.can_upload,
             can_download: device.can_download,
         },
-        transport: TransportInfo {
-            mode: "http",
-            encrypted: false,
-            warning: HTTP_WARNING,
+        transport: if state.inner.transport_encrypted {
+            TransportInfo {
+                mode: "tls13-pinned",
+                encrypted: true,
+                warning: TLS_WARNING,
+            }
+        } else {
+            TransportInfo {
+                mode: "http",
+                encrypted: false,
+                warning: HTTP_WARNING,
+            }
         },
         chunk_size: state.inner.uploads.chunk_size(),
         max_upload_bytes: bitfast_core::MAX_UPLOAD_BYTES,
