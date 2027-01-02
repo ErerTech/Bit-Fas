@@ -115,6 +115,22 @@ export function ActiveSession({
               : `Expires in ${remainingSeconds}s. Only one code is valid at a time.`}
           </p>
         </div>
+
+        {info.certificate_fingerprint ? (
+          <div>
+            <dt className="label">Pinned certificate fingerprint</dt>
+            <dd className="mt-1">
+              <code className="block break-all rounded-lg bg-ink-100 px-3 py-2 font-mono text-xs">
+                {info.certificate_fingerprint}
+              </code>
+              <p className="mt-1 text-xs text-ink-500">
+                Encrypted session (TLS 1.3). The mobile app only connects if the certificate it
+                receives hashes to this value, so a machine in the middle cannot impersonate this
+                host.
+              </p>
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       <div className="mt-4 flex flex-wrap gap-2">

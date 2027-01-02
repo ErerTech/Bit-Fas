@@ -55,6 +55,7 @@ fn host_in(root: &Path, db: Db, pairing_ttl: Duration) -> Host {
         chunk_size: s_mib(1),
         auto_accept_uploads: false,
         pairing_ttl,
+        transport_encrypted: false,
     })
     .unwrap();
 

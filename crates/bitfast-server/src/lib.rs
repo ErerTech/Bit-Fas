@@ -18,6 +18,7 @@ pub mod qr;
 pub mod routes;
 pub mod server;
 pub mod state;
+pub mod tls;
 
 pub use error::ApiError;
 pub use routes::router;
@@ -29,3 +30,4 @@ pub use state::{AppState, HostSnapshot, StateSetup};
 pub mod net;
 
 pub use net::list_lan_addresses;
+pub use tls::{connect_pinned, pinned_client_config, TlsIdentity};

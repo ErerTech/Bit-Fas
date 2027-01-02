@@ -25,6 +25,11 @@ pub struct StartRequest {
     /// Folder for received files; `null` uses the default `~/Bit-Fast/Incoming`.
     pub incoming_dir: Option<String>,
     pub auto_accept_uploads: bool,
+    /// Serve the session over TLS 1.3 for the native mobile app. Browser
+    /// clients cannot pin a self-signed certificate, so they get a separate
+    /// plain-HTTP session instead.
+    #[serde(default)]
+    pub native_tls: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +85,11 @@ pub async fn start_session(
     let mut config = ServerConfig::new(ip, incoming_dir, paths::default_db_path());
     config.port = request.port;
     config.auto_accept_uploads = request.auto_accept_uploads;
+    config.transport = if request.native_tls {
+        bitfast_server::server::TransportMode::Native
+    } else {
+        bitfast_server::server::TransportMode::Browser
+    };
     if !request.host_name.trim().is_empty() {
         config.host_name = request.host_name.trim().chars().take(48).collect();
     }

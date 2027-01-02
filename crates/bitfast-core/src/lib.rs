@@ -19,11 +19,13 @@ pub mod db;
 pub mod error;
 pub mod events;
 pub mod fsutil;
+pub mod pairing;
 pub mod progress;
 pub mod range;
 pub mod sanitize;
 pub mod session;
 pub mod shared;
+pub mod tls;
 pub mod tokens;
 pub mod uploads;
 

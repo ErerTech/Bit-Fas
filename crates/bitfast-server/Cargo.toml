@@ -20,6 +20,10 @@ tracing-subscriber = { workspace = true }
 qrcode = { workspace = true }
 include_dir = "0.7"
 dirs = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+axum-server = { workspace = true }
+rcgen = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -28,7 +32,7 @@ libc = "0.2"
 tower = { workspace = true }
 blake3 = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 
 [[bin]]
 name = "bitfast-dev"

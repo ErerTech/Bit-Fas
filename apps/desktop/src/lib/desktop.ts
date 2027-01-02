@@ -29,6 +29,10 @@ export interface SessionInfo {
   started_at_ms: number;
   session_expires_at_ms: number;
   encrypted: boolean;
+  /** SHA-256 of the session certificate. Native (TLS) sessions only. */
+  certificate_fingerprint: string | null;
+  /** `bitfast://pair?...` link for the mobile app. Native (TLS) sessions only. */
+  native_pairing_link: string | null;
 }
 
 export type DeviceState = 'pending' | 'approved' | 'denied' | 'revoked';
@@ -139,6 +143,8 @@ export interface StartRequest {
   host_name: string;
   incoming_dir: string | null;
   auto_accept_uploads: boolean;
+  /** Serve over TLS 1.3 for the native mobile app (browsers keep the HTTP mode). */
+  native_tls?: boolean;
 }
 
 /** Result of sharing files: what was accepted, and why anything was rejected. */

@@ -22,6 +22,8 @@ pub struct StateSetup {
     pub chunk_size: u64,
     pub auto_accept_uploads: bool,
     pub pairing_ttl: Duration,
+    /// True when this state serves a TLS 1.3 session instead of plain HTTP.
+    pub transport_encrypted: bool,
 }
 
 /// Cheap-to-clone handle to the running server state.
@@ -39,6 +41,7 @@ pub struct Inner {
     pub host_name: String,
     pub incoming_dir: PathBuf,
     pub pairing_ttl: Duration,
+    pub transport_encrypted: bool,
     pub rate_limiter: RateLimiter,
 }
 
@@ -66,6 +69,7 @@ impl AppState {
                 host_name: setup.host_name,
                 incoming_dir: setup.incoming_dir,
                 pairing_ttl: setup.pairing_ttl,
+                transport_encrypted: setup.transport_encrypted,
                 rate_limiter: RateLimiter::new(10, Duration::from_secs(60)),
             }),
         })

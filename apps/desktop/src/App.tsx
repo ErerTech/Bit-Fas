@@ -112,6 +112,7 @@ export function App() {
     hostName: string,
     incomingDir: string,
     autoAccept: boolean,
+    nativeTls: boolean,
   ) =>
     run(async () => {
       const session = await desktopApi.startSession({
@@ -120,6 +121,7 @@ export function App() {
         host_name: hostName,
         incoming_dir: incomingDir,
         auto_accept_uploads: autoAccept,
+        native_tls: nativeTls,
       });
       setInfo(session);
       await refresh();
