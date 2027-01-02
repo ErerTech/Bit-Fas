@@ -542,7 +542,7 @@ mod tests {
     }
 
     /// The Dart mirrors in `apps/mobile/lib/src/bridge/bindings.dart` hard-code
-    /// the same sizes (`BfFile` 32, `BfFileList` 16, `BfProgress` 80 on 64-bit).
+    /// the same sizes (`BfFile` 32, `BfFileList` 16, `BfProgress` 72 on 64-bit).
     /// A field added on either side breaks one of the two tests.
     #[test]
     #[cfg(target_pointer_width = "64")]
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(offset_of!(BfFileList, files), 0);
         assert_eq!(offset_of!(BfFileList, count), 8);
 
-        assert_eq!(size_of::<BfProgress>(), 80);
+        assert_eq!(size_of::<BfProgress>(), 72);
         assert_eq!(offset_of!(BfProgress, transfer_id), 0);
         assert_eq!(offset_of!(BfProgress, name), 8);
         assert_eq!(offset_of!(BfProgress, kind), 16);

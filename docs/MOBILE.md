@@ -137,7 +137,7 @@ Checks that do not need a device:
 
 ```bash
 cd apps/mobile
-flutter analyze                    # blocking in CI (errors + warnings)
+flutter analyze --no-fatal-infos   # blocking in CI (errors + warnings)
 flutter test                       # formatters + FFI struct layouts + state mapping
 ```
 

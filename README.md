@@ -271,7 +271,7 @@ npm test
 
 # Mobile app: analyse, then the pure-Dart tests (formatters, FFI struct layouts)
 cd apps/mobile
-flutter analyze
+flutter analyze --no-fatal-infos
 flutter test
 ```
 

@@ -28,7 +28,7 @@ void main() {
 
   test('BfProgress matches the Rust struct', () {
     // u64, ptr, i32, i32, u64, u64, f64, f64, ptr, ptr
-    expect(sizeOf<BfProgress>(), 80);
+    expect(sizeOf<BfProgress>(), 72);
   });
 
   // Field-by-field offsets are asserted on the Rust side instead
