@@ -114,6 +114,12 @@ pub const CERTIFICATE_NAME: &str = "bitfast.local";
 /// Choosing it explicitly (instead of relying on the process-wide default)
 /// keeps the behaviour identical on Android, iOS and desktop, where several
 /// libraries may otherwise race to install a default provider.
+///
+/// rustls marks the ring provider deprecated because it has no post-quantum key
+/// exchange. Bit-Fast pins the certificate by fingerprint, so the key exchange
+/// family never decides who is trusted; staying on ring also keeps the build
+/// free of aws-lc-rs, which needs a C/nasm toolchain on Windows.
+#[allow(deprecated)]
 pub fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

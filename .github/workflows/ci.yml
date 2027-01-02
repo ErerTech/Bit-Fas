@@ -52,21 +52,24 @@ jobs:
           fi
           exit "$status"
 
-      - name: Clippy (core + server only)
+      - name: Clippy (core + server + bridge)
         shell: bash
         run: |
           set -o pipefail
-          cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings \
+          cargo clippy -p bitfast-core -p bitfast-server -p bitfast-ffi --all-targets -- -D warnings \
             2>&1 | tee "$RUNNER_TEMP/clippy.log"
 
       # bitfast-server embeds crates/bitfast-server/mobile-web with include_dir!.
       # That bundle is committed, so this job needs no Node step; job `frontend`
       # rebuilds it and fails if the committed copy is stale.
-      - name: Tests (core + server)
+      # The bridge tests start a real TLS session and move real files, so this
+      # step is what proves the mobile path end to end without a phone.
+      - name: Tests (core + server + bridge)
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/rust.log"
+          cargo test -p bitfast-core -p bitfast-server -p bitfast-ffi -- --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/rust.log"
 
       - name: Failure details
         if: failure()
@@ -154,11 +157,12 @@ jobs:
       # `bitfast-server` embeds the phone client with include_dir!, and that
       # bundle is committed to the repository, so this job needs no Node step and
       # no artifact from the `frontend` job.
-      - name: Tests (core + server)
+      - name: Tests (core + server + bridge)
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p bitfast-core -p bitfast-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/win.log"
+          cargo test -p bitfast-core -p bitfast-server -p bitfast-ffi -- --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/win.log"
 
       - name: Headless host binary builds
         shell: bash
@@ -177,6 +181,65 @@ jobs:
           [ -n "$keep" ] || keep=$(tail -40 "$log")
           echo "::warning::windows $(printf '%s' "$keep" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
           exit 0
+
+  # The Flutter client. `flutter analyze` and `flutter test` cover the Dart side
+  # (including the FFI struct layouts), and the debug APK proves the app still
+  # compiles for a phone. Two things are deliberately out of reach here: an iOS
+  # build (needs macOS, Xcode and a signing identity) and a signed Android
+  # release. See docs/MOBILE.md.
+  flutter:
+    name: Flutter — analyze, test, Android debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      # android/ and ios/ are generated; the picker glue and manifests this
+      # repository owns are copied in afterwards.
+      - name: Generate platform folders and install the Bit-Fast glue
+        run: ./scripts/prepare_platforms.sh
+
+      - name: Install Dart packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --fatal-infos
+
+      - name: Unit tests
+        run: flutter test
+
+      # Skipped when the runner image has no NDK. When it does, this is the only
+      # place the mobile .so is compiled for a phone CPU.
+      - name: Build the Rust bridge for Android (arm64)
+        if: ${{ env.ANDROID_NDK_HOME != '' }}
+        run: |
+          cargo install cargo-ndk --locked --quiet
+          rustup target add aarch64-linux-android
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p bitfast-ffi
+
+      - name: Build the Android debug APK
+        run: flutter build apk --debug
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bit-fast-android-debug
+          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: warn
+          retention-days: 3
 
   # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
   # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at
