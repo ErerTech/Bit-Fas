@@ -809,8 +809,10 @@ async fn pair_task(inner: Arc<Inner>, options: ClientOptions) -> Result<()> {
             if let Some(token) = cookie_token(cookie.as_deref()) {
                 *inner.token.write().unwrap_or_else(|err| err.into_inner()) = Some(token);
             }
-            inner.set_phase(PairPhase::Paired);
+            // Files first: "paired" must mean "ready", otherwise the UI can see
+            // the paired state with a list that is still empty.
             fetch_files(&inner).await?;
+            inner.set_phase(PairPhase::Paired);
             Ok(())
         }
         202 => {
@@ -856,8 +858,8 @@ async fn poll_approval(inner: Arc<Inner>, request_id: &str, timeout: Duration) -
                         "the host approved this device without issuing a token".to_string(),
                     ));
                 }
-                inner.set_phase(PairPhase::Paired);
                 fetch_files(&inner).await?;
+                inner.set_phase(PairPhase::Paired);
                 return Ok(());
             }
             202 => continue,
