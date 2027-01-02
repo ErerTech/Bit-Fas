@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use bitfast_core::tls::{Fingerprint, CERTIFICATE_NAME};
+use bitfast_core::tls::Fingerprint;
 use bitfast_core::{CoreError, Result};
 use rcgen::{generate_simple_self_signed, CertifiedKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};

@@ -216,10 +216,16 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --fatal-infos
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter analyze --fatal-infos 2>&1 | tee "$RUNNER_TEMP/analyze.log"
 
       - name: Unit tests
-        run: flutter test
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter test 2>&1 | tee "$RUNNER_TEMP/fluttertest.log"
 
       # Skipped when the runner image has no NDK. When it does, this is the only
       # place the mobile .so is compiled for a phone CPU.
@@ -240,6 +246,19 @@ jobs:
           path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: warn
           retention-days: 3
+
+      # Run logs are not readable from every environment; annotations are.
+      - name: Failure details
+        if: failure()
+        shell: bash
+        run: |
+          for log in "$RUNNER_TEMP"/analyze.log "$RUNNER_TEMP"/fluttertest.log; do
+            [ -f "$log" ] || continue
+            keep=$(grep -vE '^ *(Resolving|Downloading|Got dependencies|Building)' "$log" | tail -40)
+            [ -n "$keep" ] || continue
+            echo "::warning::$log: $(printf '%s' "$keep" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          done
+          exit 0
 
   # The Tauri crate is compiled here: it needs WebKit/GTK **and** the frontend
   # bundle, because `generate_context!` embeds apps/desktop/dist/desktop at

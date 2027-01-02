@@ -199,8 +199,6 @@ impl Default for ClientOptions {
 /// One in-flight (or finished) transfer.
 struct Transfer {
     id: u64,
-    name: String,
-    kind: TransferKind,
     total_bytes: u64,
     transferred: AtomicU64,
     pause: AtomicBool,
@@ -215,8 +213,6 @@ impl Transfer {
     fn new(id: u64, name: String, kind: TransferKind, total_bytes: u64) -> Self {
         Self {
             id,
-            name: name.clone(),
-            kind,
             total_bytes,
             transferred: AtomicU64::new(0),
             pause: AtomicBool::new(false),

@@ -2,16 +2,28 @@
 
 ## The honest summary
 
-Bit-Fast serves **plain HTTP over your local network**. It is not encrypted.
-Traffic can be read by anyone who can observe your Wi-Fi, and the phone trusts
-whatever certificate-free connection it gets. This is a deliberate trade: a
-self-signed certificate would greet every user with a browser security
-interstitial on first contact, and "click through the scary warning" is a worse
-habit to teach than "use this on networks you trust".
+Bit-Fast has **two transports, and they are not equally private**:
 
-The intended deployment is: your home or office LAN, a network you control, for
-the minutes you need to move a file. The UI states this on the start screen and
-again on the phone page.
+| Mode | Who uses it | Encryption |
+| --- | --- | --- |
+| Browser session | Chrome/Safari opening the QR URL | **None.** Plain HTTP on your LAN. |
+| Encrypted session | The native mobile app (`apps/mobile`) | **TLS 1.3**, certificate pinned from the QR code. |
+
+**Browser sessions are not encrypted.** Traffic can be read by anyone who can
+observe your Wi-Fi. That is a deliberate trade: a self-signed certificate would
+greet every browser user with a security interstitial, and "click through the
+scary warning" is a worse habit to teach than "use this on networks you trust".
+The QR code, the host window and the phone page all say so in plain words.
+
+**Encrypted sessions exist because a native app has no such problem.** It can
+pin a certificate silently and correctly, so it gets real transport security with
+no prompt: the host mints a certificate per session, its SHA-256 fingerprint
+travels inside the QR payload, and the client accepts exactly that certificate.
+A different certificate — another machine, a reissued one, an interception proxy
+— fails the handshake before any application data moves.
+
+The intended deployment for both modes is: your home or office LAN, a network you
+control, for the minutes you need to move a file.
 
 ## Assets
 
@@ -21,6 +33,8 @@ again on the phone page.
 | Received file contents | laptop disk | Staged, verified, hard-linked to a free name; never overwritten. |
 | Device tokens | phone cookie + host memory | 32 random bytes; the host stores only a BLAKE3 fingerprint. |
 | Pairing code | QR fragment + host window | 12 chars (~60 bits), 300 s TTL, one session, host approval required. |
+| Certificate fingerprint | QR payload + host window | Public by design; the pin the mobile app compares the presented certificate against. |
+| Session TLS key | host memory only | Generated per session with `rcgen`, never written to disk, never logged. |
 | File paths | host process only | Never sent to the phone; the API knows ids, not paths. |
 
 ## Threats and what stops them
@@ -65,10 +79,44 @@ Every upload carries its owning device id; another device's upload answers
 It contains no tokens (only fingerprints), no file contents and no shared file
 bytes — only metadata such as names, sizes and chunk maps.
 
+### The encrypted (TLS 1.3) transport
+
+- **Only TLS 1.3.** Both sides configure `with_protocol_versions(&[TLS13])`;
+  downgrade is not available, and TLS 1.2 signature verification exists only
+  because the rustls trait requires it.
+- **Pinning, not a certificate authority.** `bitfast_core::tls::pinned_client_config`
+  installs a verifier whose `verify_server_cert` compares the SHA-256 of the
+  presented certificate with the pin using constant-time comparison. Chain
+  building, hostname checks and expiry warnings are irrelevant: one certificate
+  is accepted and every other is refused.
+- **Ephemeral identity.** A new certificate is minted per session, so a pin from
+  yesterday's session is worthless today and cannot be replayed against a host.
+- **Loopback, RFC1918 and CGNAT only.** The pairing parser refuses an address
+  outside those ranges, so a link can never point at the public internet.
+- **Same authorisation on both transports.** Pairing codes, device approval,
+  per-device permissions, CSRF header and rate limits are identical; TLS replaces
+  the wire, not the access control.
+- **The token never reaches Dart.** In the mobile app the device token lives in
+  Rust memory; the Flutter side only ever sees transfer ids and progress structs.
+- **Ring, deliberately.** rustls deprecates the ring provider for lacking
+  post-quantum key exchange. Bit-Fast pins by fingerprint, so the key exchange
+  family does not decide who is trusted; ring also keeps the build free of
+  aws-lc-rs (and its C/nasm toolchain on Windows). If post-quantum key exchange
+  becomes a requirement, switching providers is a one-line change plus a
+  toolchain.
+
+What pinning does **not** prove: that the host you pinned is honest. It proves
+*which machine* you are talking to. And a browser session started on the same
+port without encryption is exactly as readable as before — the mode is chosen at
+session start and shown in the UI.
+
 ## What this does *not* protect against
 
 - An attacker who controls the network (your AP, a hostile hotspot) reading or
-  modifying traffic in transit.
+  modifying **browser-session** traffic in transit. Encrypted sessions resist
+  this; a stolen phone with an installed pin does not.
+- An approved device that later turns hostile: approval is the trust decision,
+  and TLS does not make an approved device trustworthy.
 - A local attacker with access to your user account on the laptop.
 - Malware on the phone.
 - Anyone you approve. Approval is the trust decision; permissions limit what an
@@ -77,8 +125,9 @@ bytes — only metadata such as names, sizes and chunk maps.
 - Exposure to the internet. Do not port-forward. The server binds one private
   address, refuses `0.0.0.0`, and has no UPnP or NAT traversal code.
 
-If you need an untrusted network, do not use this release; the TLS/HTTPS mode is
-listed in [FUTURE_WORK.md](FUTURE_WORK.md).
+If you need to move files over a network you do not control, use an encrypted
+session with the mobile app — and remember that both ends are still on the same
+LAN, which is what makes pairing possible without any server on the internet.
 
 ## Operational rules baked into the code
 

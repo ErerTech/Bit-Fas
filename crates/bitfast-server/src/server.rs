@@ -130,6 +130,7 @@ pub fn prepare_state(config: &ServerConfig) -> Result<AppState> {
         chunk_size: config.chunk_size,
         auto_accept_uploads: config.auto_accept_uploads,
         pairing_ttl: config.pairing_ttl,
+        transport_encrypted: config.transport.is_encrypted(),
     })?;
     let report = state.inner.uploads.recover()?;
     if report.interrupted > 0 || report.dropped > 0 {
@@ -147,7 +148,6 @@ pub fn begin_session(state: &AppState, config: &ServerConfig) -> Result<SessionS
     state.inner.session.start(SessionConfig {
         host_name: config.host_name.clone(),
         pairing_ttl: config.pairing_ttl,
-        transport_encrypted: config.transport.is_encrypted(),
         auto_accept_uploads: config.auto_accept_uploads,
     })
 }
