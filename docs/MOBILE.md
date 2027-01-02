@@ -141,9 +141,13 @@ flutter analyze --no-fatal-infos   # blocking in CI (errors + warnings)
 flutter test                       # formatters + FFI struct layouts + state mapping
 ```
 
-The `flutter` CI job runs exactly those, then builds a debug APK, and — when the
-runner image has an NDK — compiles `libbitfast_ffi.so` for arm64. It cannot build
-for iOS; that needs a Mac.
+The `flutter` CI job runs exactly those, then cross-compiles
+`libbitfast_ffi.so` for arm64 (the runner image ships an NDK) and builds a debug
+APK that bundles it. It cannot build for iOS; that needs a Mac.
+
+Status of that job on this branch: `flutter analyze`, `flutter test`,
+`cargo ndk … -p bitfast-ffi` and `flutter build apk --debug` all pass. Nothing
+here has run on a physical phone.
 
 ### Trying it on one machine
 

@@ -295,10 +295,16 @@ Honest summary of what was executed where, for this commit:
 | --- | --- |
 | Rust compile, tests and lints | Run by CI (`.github/workflows/ci.yml`) on Ubuntu: `cargo check`/`cargo test`/`cargo build` for all three crates, `cargo clippy -D warnings` for the Rust crates, and the Tauri crate against real WebKit/GTK. macOS builds and the Tauri window are **not** covered. |
 | Rust tests on Windows | `cargo test -p bitfast-core -p bitfast-server` (108 core unit + 23 server unit + 15 HTTP integration) and `cargo build -p bitfast-server --bin bitfast-dev` pass on `windows-latest`; this is what exercises the Windows file-install path. The Tauri app is not built there, so a Windows *desktop app* is still unverified. |
-| Rust test suites | 108 `bitfast-core` unit, 23 `bitfast-server` unit and 15 HTTP integration tests (real socket, real files) — run on Linux and on Windows in CI. |
+| Rust test suites | 122 `bitfast-core` unit, 27 `bitfast-server` unit, 19 HTTP/TLS integration, 5 `bitfast-ffi` unit and 10 bridge integration tests (real socket, real files, real TLS handshakes) — run on Linux and on Windows in CI. |
+| TLS pinning | `bitfast-core` fingerprint parsing/matching tests, `bitfast-server` tests that run a **real** TLS handshake (pinned success, mismatched pin rejected) and a companion test proving the browser transport stays plain HTTP. |
+| Mobile bridge end to end | `crates/bitfast-ffi/tests/bridge.rs` starts an encrypted session, pairs, downloads, resumes, uploads by path and by file descriptor, and pauses/cancels — all through the same API the Flutter app calls. |
+| Flutter app | `flutter analyze` (errors and warnings blocking) and 12 `flutter test` cases run in CI, followed by an arm64 `libbitfast_ffi.so` cross-build and a debug APK. |
+| Flutter on a phone | **Not verified.** No device, no camera, no SAF picker and no iOS build in this environment; the platform channel code has never executed. |
+| iOS | **Not built.** Requires macOS with Xcode and a signing identity; nothing here can produce that binary. |
 | Front-end type check | `tsc --noEmit` — passed locally and in CI. |
 | Front-end unit tests | `vitest run` — 32/32 passed locally and in CI. |
 | Front-end production builds | `vite build` (desktop) and `vite build --config vite.mobile.config.ts` — passed; CI fails if the committed phone bundle in `crates/bitfast-server/mobile-web/` is stale. |
+| Encrypted sessions | The host mints a certificate per session and serves the same API over TLS 1.3; the desktop checkbox, the fingerprint panel and the `bitfast-dev --native` flag all path into the same code. The desktop UI itself was only type-checked, not clicked through. |
 | Formatting | The tree is rustfmt-clean and CI is **blocking** on `cargo fmt --all -- --check` (passing). Note that the formatter itself was run through the rustfmt wasm port (`@dprint/rustfmt`) in the authoring environment, which has no Rust toolchain; the blocking check in CI is the authority. |
 | Phone client against an HTTP server | Exercised against `tools/dev-harness/server.mjs`, a **mock** backend that speaks the same routes (pairing, files, chunked upload, completion). Useful for UI work; it does not move real files and its checksums are fake. |
 | Real device transfers | **Not verified.** No phone, no Wi-Fi, no compiled server in this environment. Treat "works with my phone" as untested until you run it. |

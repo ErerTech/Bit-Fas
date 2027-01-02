@@ -3,16 +3,21 @@
 ## Commands
 
 ```bash
-cargo test -p bitfast-core          # 108 unit tests, no network, no Tauri
-cargo test -p bitfast-server        # 23 unit + 15 HTTP integration tests
+cargo test -p bitfast-core          # 122 unit tests, no network, no Tauri
+cargo test -p bitfast-server        # 27 unit + 19 HTTP/TLS integration tests
+cargo test -p bitfast-ffi           # 5 unit + 10 bridge integration tests (TLS, files)
 cargo test --workspace              # everything, including the Tauri crate's build
 cargo fmt --all -- --check          # blocking in CI: run `cargo fmt --all` first
-cargo clippy -p bitfast-core -p bitfast-server --all-targets -- -D warnings
+cargo clippy -p bitfast-core -p bitfast-server -p bitfast-ffi --all-targets -- -D warnings
 
 cd apps/desktop
 npm run typecheck                   # tsc --noEmit over both front-ends and tests
 npm test                            # vitest run: 32 tests
 npm run build                       # desktop bundle + phone bundle
+
+cd apps/mobile
+flutter analyze --no-fatal-infos    # blocking in CI (errors and warnings)
+flutter test                        # 12 tests: formatters, FFI layout, transfer state
 ```
 
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
@@ -64,6 +69,33 @@ exercised:
 14. `uploads_of_other_devices_are_invisible`
 15. `a_zero_byte_upload_downloads_as_an_empty_file` (zero-length body, `HEAD` length 0, `416` on every range)
 
+### `bitfast-ffi` (unit 5 + bridge integration 10)
+
+The bridge suite is the mobile app's end-to-end proof without a phone. Each test
+starts a **real** encrypted session with `bitfast-server` on loopback, then drives
+`MobileClient` exactly as Flutter does:
+
+- the pairing link carries the fingerprint the host actually presents, and a link
+  with a different pin never completes the handshake;
+- a plain `http://` browser link is refused before any connection is attempted;
+- pairing approves the device, lists the host's files, and downloads one, byte for
+  byte, with the BLAKE3 the Rust side computed while writing;
+- a download resumes from a partial file and still ends up identical;
+- an upload by path is verified against the host's own BLAKE3, and an upload by
+  **file descriptor** (the Android/iOS path) lands intact;
+- pause/cancel are bridged to the transfer and the reported state is `Paused`
+  then `Cancelled`, with speed and ETA cleared;
+- unknown transfer ids return errors instead of panicking;
+- `capi` unit tests cover the string helpers, the ABI version, the refusal of a
+  browser link, and the `#[repr(C)]` layout of every struct Dart mirrors
+  (`BfFile` 32 bytes, `BfFileList` 16, `BfProgress` 72 on 64-bit).
+
+### Flutter (12 tests, no device)
+
+`flutter test` covers what does not need a phone: byte/speed/ETA formatting, the
+pairing-link classifier, transfer-state mapping and progress fractions, and the
+Dart-side struct sizes that must match the Rust ones.
+
 ### Front-end (vitest, 32)
 
 | File | Covers |
@@ -98,6 +130,22 @@ good:
 - [ ] Try a filename with `../`, a reserved Windows name, an emoji and a 300
       character name; confirm the received file name is safe and readable.
 - [ ] Two phones at the same time: one cannot see or resume the other's uploads.
+
+## The mobile CI job
+
+`.github/workflows/ci.yml` runs a `flutter` job on every pull request:
+
+1. `prepare_platforms.sh` generates `android/`+`ios/` and installs the file-picker
+   glue this repository owns.
+2. `flutter pub get`, `flutter analyze --no-fatal-infos`, `flutter test`.
+3. `cargo ndk -t arm64-v8a build --release -p bitfast-ffi` when the runner has an
+   NDK, which is the only place the bridge is compiled for a phone CPU. It
+   succeeded on Ubuntu's preinstalled NDK; the debug APK bundles the result.
+4. `flutter build apk --debug`, uploaded as `bit-fast-android-debug`.
+
+**Not covered:** an iOS build (needs macOS, Xcode and a signing identity), any
+run on a physical device, camera permissions, and the platform channel itself
+(no unit test can open a SAF picker or a `UIDocumentPickerViewController`).
 
 ## Known gaps in this round
 
