@@ -1,19 +1,23 @@
 # Future work
 
-Everything here is deliberately **not** in 0.1.0. None of it is stubbed,
+Everything here is deliberately **not** in this release. None of it is stubbed,
 half-wired or hidden behind a flag: if it is on this page, the release does not
 do it.
 
+The native Flutter client (`apps/mobile`, [MOBILE.md](MOBILE.md)) and the pinned
+TLS 1.3 transport left this list when the mobile milestone landed: the app pairs
+by QR, pins the certificate fingerprint, and sends and receives files with all
+I/O, chunking and BLAKE3 inside Rust.
+
 | Item | Why it is not in this release | Rough shape if we build it |
 | --- | --- | --- |
-| **Native Flutter apps (Android/iOS)** | A second full client multiplies the test surface and the release work; the browser client already covers both platforms with zero install. | Reuse the same HTTP contract; the Flutter client becomes another device type in `bitfast-core::session`. |
 | **Android TV / Smart TV clients** | Different input model (remote, no touch), different file layout, and TVs rarely expose a usable browser to the LAN. | A lean web view with a focusable file list, plus casting/remote pairing. |
 | **Folder sync** | Sync needs conflict resolution, deletion semantics and a watcher — a product in its own right. | Watch + manifest diff over the existing chunk protocol. |
 | **QUIC transport** | Adds a transport stack and NAT/ALPN debugging for a LAN where TCP already saturates Wi-Fi. | Pluggable transport trait in `bitfast-server`. |
 | **Automatic device discovery (mDNS/Bonjour)** | Nice, but adds multicast behaviour and firewall prompts; the QR code solves discovery in one scan. | Advertise `_bitfast._tcp` while a session runs. |
 | **Zero-copy / `sendfile` downloads** | The current 64 KiB frames already keep memory flat; the gain is invisible next to Wi-Fi. | Platform-specific `sendfile`/`TransmitFile` behind a trait. |
-| **TLS / HTTPS mode** | A self-signed certificate means a warning interstitial on every phone; a real certificate needs a domain and internet. | Local CA generated at first run plus an installable profile, opt-in. |
-| **Background transfers in a native client** | Browsers cannot do this; it needs a native app with background tasks (iOS `URLSession` background, Android `WorkManager`). | Native client + resumable uploads over the existing chunk API. |
+| **Uninterrupted background transfers** | The mobile app keeps the screen awake and resumes from the last chunk, but neither OS lets a suspended app keep a socket. A real background mode needs iOS `URLSession` background tasks and Android `WorkManager`/foreground services, plus a background-safe Rust entry point. | Move the transfer loop behind a platform background task and persist the resume state per transfer. |
+| **Saving downloads through the SAF picker** | Downloads currently land in the app's documents folder; writing to a user-chosen `content://` tree needs a persisted URI grant and a second descriptor path. | Create the destination document up front and stream into its descriptor exactly like uploads. |
 | **Download resume driven from the phone UI** | The browser's own download manager already resumes with `Range`; a custom UI would duplicate it. | Custom streamed download with a persisted byte offset. |
 | **Multi-host / multi-user sessions** | One host, one session is the mental model that makes the security story simple. | Session registry keyed by host id. |
 | **Server-side encryption at rest** | Out of scope for a LAN transfer tool; the files land in your own folder. | Optional per-session encryption with a passphrase. |

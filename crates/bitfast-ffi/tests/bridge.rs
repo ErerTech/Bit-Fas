@@ -88,7 +88,7 @@ impl Host {
         let path = self.root.path().join(name);
         std::fs::write(&path, contents).unwrap();
         let view = self.server().state().inner.shared.add_path(&path).unwrap();
-        view.id
+        view.file.id
     }
 }
 

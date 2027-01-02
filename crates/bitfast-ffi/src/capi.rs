@@ -541,6 +541,37 @@ mod tests {
         assert_eq!(bf_abi_version(), 1);
     }
 
+    /// The Dart mirrors in `apps/mobile/lib/src/bridge/bindings.dart` hard-code
+    /// the same sizes (`BfFile` 32, `BfFileList` 16, `BfProgress` 80 on 64-bit).
+    /// A field added on either side breaks one of the two tests.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn the_c_structs_have_the_layout_dart_mirrors() {
+        use std::mem::{offset_of, size_of};
+
+        assert_eq!(size_of::<BfFile>(), 32);
+        assert_eq!(offset_of!(BfFile, id), 0);
+        assert_eq!(offset_of!(BfFile, name), 8);
+        assert_eq!(offset_of!(BfFile, size_bytes), 16);
+        assert_eq!(offset_of!(BfFile, mime), 24);
+
+        assert_eq!(size_of::<BfFileList>(), 16);
+        assert_eq!(offset_of!(BfFileList, files), 0);
+        assert_eq!(offset_of!(BfFileList, count), 8);
+
+        assert_eq!(size_of::<BfProgress>(), 80);
+        assert_eq!(offset_of!(BfProgress, transfer_id), 0);
+        assert_eq!(offset_of!(BfProgress, name), 8);
+        assert_eq!(offset_of!(BfProgress, kind), 16);
+        assert_eq!(offset_of!(BfProgress, status), 20);
+        assert_eq!(offset_of!(BfProgress, transferred_bytes), 24);
+        assert_eq!(offset_of!(BfProgress, total_bytes), 32);
+        assert_eq!(offset_of!(BfProgress, bytes_per_sec), 40);
+        assert_eq!(offset_of!(BfProgress, eta_seconds), 48);
+        assert_eq!(offset_of!(BfProgress, checksum), 56);
+        assert_eq!(offset_of!(BfProgress, error), 64);
+    }
+
     #[test]
     fn unknown_transfers_report_minus_two() {
         let link = CString::new("bitfast://pair?ip=192.168.1.20&port=47823&code=ABCDEFGHJKMN&fp=9f2c4a0b8d6e5c3f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081").unwrap();
