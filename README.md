@@ -298,7 +298,7 @@ Honest summary of what was executed where, for this commit:
 | Rust test suites | 122 `bitfast-core` unit, 27 `bitfast-server` unit, 19 HTTP/TLS integration, 5 `bitfast-ffi` unit and 10 bridge integration tests (real socket, real files, real TLS handshakes) — run on Linux and on Windows in CI. |
 | TLS pinning | `bitfast-core` fingerprint parsing/matching tests, `bitfast-server` tests that run a **real** TLS handshake (pinned success, mismatched pin rejected) and a companion test proving the browser transport stays plain HTTP. |
 | Mobile bridge end to end | `crates/bitfast-ffi/tests/bridge.rs` starts an encrypted session, pairs, downloads, resumes, uploads by path and by file descriptor, and pauses/cancels — all through the same API the Flutter app calls. |
-| Flutter app | `flutter analyze` (errors and warnings blocking) and 12 `flutter test` cases run in CI, followed by an arm64 `libbitfast_ffi.so` cross-build and a debug APK. |
+| Flutter app | `flutter analyze` (errors and warnings blocking) and 27 `flutter test` cases run in CI, followed by an arm64 `libbitfast_ffi.so` cross-build and a debug APK. |
 | Flutter on a phone | **Not verified.** No device, no camera, no SAF picker and no iOS build in this environment; the platform channel code has never executed. |
 | iOS | **Not built.** Requires macOS with Xcode and a signing identity; nothing here can produce that binary. |
 | Front-end type check | `tsc --noEmit` — passed locally and in CI. |

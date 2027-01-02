@@ -17,7 +17,7 @@ npm run build                       # desktop bundle + phone bundle
 
 cd apps/mobile
 flutter analyze --no-fatal-infos    # blocking in CI (errors and warnings)
-flutter test                        # 12 tests: formatters, FFI layout, transfer state
+flutter test                        # 27 tests: formatters, FFI layout, transfer state
 ```
 
 > The phone bundle must exist before `cargo build` compiles `bitfast-server`,
@@ -90,11 +90,11 @@ starts a **real** encrypted session with `bitfast-server` on loopback, then driv
   browser link, and the `#[repr(C)]` layout of every struct Dart mirrors
   (`BfFile` 32 bytes, `BfFileList` 16, `BfProgress` 72 on 64-bit).
 
-### Flutter (12 tests, no device)
+### Flutter (27 tests, no device)
 
 `flutter test` covers what does not need a phone: byte/speed/ETA formatting, the
-pairing-link classifier, transfer-state mapping and progress fractions, and the
-Dart-side struct sizes that must match the Rust ones.
+pairing-link classifier, FFI struct sizes and status codes, transfer-state
+mapping and progress fractions.
 
 ### Front-end (vitest, 32)
 
