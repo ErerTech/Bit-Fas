@@ -14,6 +14,10 @@ import UniformTypeIdentifiers
     private let channelName = "bitfast/files"
     private var pendingResult: FlutterResult?
     private var scopedURL: URL?
+    /// Set by the `keepAwake` call: true while at least one transfer is moving.
+    private var transferActive = false
+    /// The extra execution time iOS grants after the app leaves the foreground.
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     override func application(
         _ application: UIApplication,
@@ -34,7 +38,9 @@ import UniformTypeIdentifiers
                     self.presentPicker(result: result)
                 case "keepAwake":
                     let arguments = call.arguments as? [String: Any]
-                    UIApplication.shared.isIdleTimerDisabled = (arguments?["enabled"] as? Bool) ?? false
+                    let enabled = (arguments?["enabled"] as? Bool) ?? false
+                    self.transferActive = enabled
+                    UIApplication.shared.isIdleTimerDisabled = enabled
                     result(nil)
                 default:
                     result(FlutterMethodNotImplemented)
@@ -43,6 +49,41 @@ import UniformTypeIdentifiers
         }
         GeneratedPluginRegistrant.register(with: self)
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    }
+
+    // MARK: - The background window
+    //
+    // iOS has no foreground service. A socket transfer gets roughly 30 seconds
+    // after the app leaves the foreground, so ask for that time explicitly - it
+    // is often enough to finish the last chunk - and let the resumable design
+    // cover the rest. Adding `UIBackgroundModes` would not help: `processing`
+    // needs a BGProcessingTask that reopens the socket, and `fetch` is for short
+    // periodic work. Both would be a promise this app does not keep, so neither
+    // is declared (docs/MOBILE.md says the same in prose).
+
+    override func applicationDidEnterBackground(_ application: UIApplication) {
+        beginBackgroundWindow()
+        super.applicationDidEnterBackground(application)
+    }
+
+    override func applicationWillEnterForeground(_ application: UIApplication) {
+        endBackgroundWindow()
+        super.applicationWillEnterForeground(application)
+    }
+
+    private func beginBackgroundWindow() {
+        guard transferActive, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "bitfast-transfer") {
+            // Out of time: the system suspends us at the next opportunity, which
+            // closes the socket. The next launch resumes from the bytes on disk.
+            self.endBackgroundWindow()
+        }
+    }
+
+    private func endBackgroundWindow() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 
     private func presentPicker(result: @escaping FlutterResult) {

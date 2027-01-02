@@ -2,10 +2,11 @@
 # Generate the platform folders Flutter wants and lay our glue on top of them.
 #
 # `flutter create` owns android/ and ios/ (they contain hundreds of generated
-# files and a full Xcode project). The two hand-written pieces - the file-picker
-# channel and the manifest/Info.plist entries that go with it - live under
-# `platform/` in this repository so they are reviewable, and this script copies
-# them into place after generation.
+# files and a full Xcode project). The hand-written pieces - the file-picker and
+# background-transfer channels, the foreground service, and the manifest /
+# Info.plist entries that go with them - live under `platform/` in this
+# repository so they are reviewable, and this script copies them into place
+# after generation.
 #
 # Usage:
 #   apps/mobile/scripts/prepare_platforms.sh [--with-rust]
@@ -53,6 +54,9 @@ echo "==> installing the Bit-Fast platform glue"
 install -D -m 0644 \
   platform/android/app/src/main/kotlin/com/bitfast/bitfast_mobile/MainActivity.kt \
   android/app/src/main/kotlin/com/bitfast/bitfast_mobile/MainActivity.kt
+install -D -m 0644 \
+  platform/android/app/src/main/kotlin/com/bitfast/bitfast_mobile/TransferService.kt \
+  android/app/src/main/kotlin/com/bitfast/bitfast_mobile/TransferService.kt
 install -D -m 0644 platform/android/app/src/main/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
 install -D -m 0644 platform/ios/Runner/AppDelegate.swift ios/Runner/AppDelegate.swift
 install -D -m 0644 platform/ios/Runner/Info.plist ios/Runner/Info.plist

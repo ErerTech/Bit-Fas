@@ -28,6 +28,13 @@
 	<string>Bit-Fast uses the camera only to read the pairing QR code shown on the computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Bit-Fast connects to the computer on your local network to transfer files. Nothing leaves your network.</string>
+	<!-- Downloads land in the app's Documents folder; these two keys make that
+	     folder visible in the Files app so a received file can be opened where
+	     the user expects it, without iTunes or a share round-trip. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

@@ -1,12 +1,16 @@
 package com.bitfast.bitfast_mobile
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
@@ -18,12 +22,19 @@ import io.flutter.plugin.common.MethodChannel
  *    and closes it when the transfer ends. That is what lets a 20 GB video go
  *    straight from a cloud provider to the host without passing through Dart
  *    memory or a temporary copy in the app's cache.
- * 2. `keepAwake` keeps the screen on while a foreground transfer runs.
+ * 2. `keepAwake` keeps the screen on while a foreground transfer runs (only used
+ *    on platforms without a background service).
+ * 3. `bitfast/background` starts, updates and stops [TransferService], the
+ *    foreground service that keeps a transfer alive with the screen off.
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "bitfast/files"
+    private val backgroundChannelName = "bitfast/background"
     private val pickRequestCode = 4711
+    private val notificationRequestCode = 4712
     private var pendingResult: MethodChannel.Result? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var serviceRunning = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,6 +49,95 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backgroundChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> startTransferService(call, result)
+                    "update" -> updateTransferService(call, result)
+                    "stop" -> {
+                        serviceRunning = false
+                        TransferService.send(this, TransferService.ACTION_STOP)
+                        result.success(null)
+                    }
+                    "requestNotificationPermission" -> requestNotificationPermission(result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun startTransferService(call: MethodCall, result: MethodChannel.Result) {
+        val label = call.argument<String>("label") ?: "Transfer"
+        val total = (call.argument<Number>("totalBytes") ?: 0).toLong()
+        try {
+            TransferService.send(
+                this,
+                TransferService.ACTION_START,
+                mapOf(
+                    TransferService.EXTRA_LABEL to label,
+                    TransferService.EXTRA_TRANSFERRED to 0L,
+                    TransferService.EXTRA_TOTAL to total,
+                ),
+            )
+            serviceRunning = true
+            result.success(true)
+        } catch (error: Exception) {
+            // Android 12+ refuses a foreground start from the background, and a
+            // stripped build may have no service class. The Dart side falls back
+            // to keeping the screen on, so this is reported, not thrown.
+            serviceRunning = false
+            result.success(false)
+        }
+    }
+
+    private fun updateTransferService(call: MethodCall, result: MethodChannel.Result) {
+        if (!serviceRunning) {
+            // Never start a plain service just to redraw: it would leave a
+            // running service with no foreground state and no stop.
+            result.success(null)
+            return
+        }
+        val transferred = (call.argument<Number>("transferredBytes") ?: 0).toLong()
+        val total = (call.argument<Number>("totalBytes") ?: 0).toLong()
+        TransferService.send(
+            this,
+            TransferService.ACTION_UPDATE,
+            mapOf(
+                TransferService.EXTRA_TRANSFERRED to transferred,
+                TransferService.EXTRA_TOTAL to total,
+            ),
+        )
+        result.success(null)
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        if (pendingPermissionResult != null) {
+            result.success(false)
+            return
+        }
+        pendingPermissionResult = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequestCode)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != notificationRequestCode) {
+            return
+        }
+        val result = pendingPermissionResult ?: return
+        pendingPermissionResult = null
+        result.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
     }
 
     private fun pickFile(result: MethodChannel.Result) {

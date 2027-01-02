@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:path_provider/path_provider.dart';
 
 import '../bridge/bindings.dart';
+import '../platform/background_transfer.dart';
 import '../platform/file_access.dart';
 
 /// Poll interval for pairing phases and transfer progress.
@@ -24,12 +25,15 @@ class ClientController extends ChangeNotifier {
   ClientController({
     BitfastBridge? bridge,
     FileAccess? fileAccess,
+    BackgroundTransfer? background,
     this.deviceName = 'Bit-Fast phone',
   })  : _bridge = bridge,
-        _fileAccess = fileAccess ?? FileAccess();
+        _fileAccess = fileAccess ?? FileAccess(),
+        _background = background ?? BackgroundTransfer();
 
   final BitfastBridge? _bridge;
   final FileAccess _fileAccess;
+  final BackgroundTransfer _background;
   final String deviceName;
 
   Pointer<Void>? _client;
@@ -43,7 +47,10 @@ class ClientController extends ChangeNotifier {
   String? _lastError;
   List<RemoteFile> _files = const <RemoteFile>[];
   final Map<int, TransferSnapshot> _transfers = <int, TransferSnapshot>{};
+  final BackgroundTransferPolicy _backgroundPolicy = BackgroundTransferPolicy();
+  final Stopwatch _clock = Stopwatch()..start();
   bool _keepingAwake = false;
+  bool _askedForNotifications = false;
 
   BitfastBridge? get bridge => _bridge;
   bool get isBridgeAvailable => _bridge != null;
@@ -72,18 +79,21 @@ class ClientController extends ChangeNotifier {
   /// and the message tells them how to fix it.
   factory ClientController.create({
     FileAccess? fileAccess,
+    BackgroundTransfer? background,
     String deviceName = 'Bit-Fast phone',
   }) {
     try {
       return ClientController(
         bridge: BitfastBridge.open(),
         fileAccess: fileAccess,
+        background: background,
         deviceName: deviceName,
       );
     } on BitfastException catch (error) {
       return ClientController._broken(
         error.message,
         fileAccess: fileAccess,
+        background: background,
         deviceName: deviceName,
       );
     } on ArgumentError {
@@ -91,6 +101,7 @@ class ClientController extends ChangeNotifier {
         'The Rust bridge library is not bundled in this build. Build it with '
         'scripts/prepare_platforms.sh (see docs/MOBILE.md) and reinstall.',
         fileAccess: fileAccess,
+        background: background,
         deviceName: deviceName,
       );
     }
@@ -99,9 +110,11 @@ class ClientController extends ChangeNotifier {
   ClientController._broken(
     String message, {
     FileAccess? fileAccess,
+    BackgroundTransfer? background,
     this.deviceName = 'Bit-Fast phone',
   })  : _bridge = null,
         _fileAccess = fileAccess ?? FileAccess(),
+        _background = background ?? BackgroundTransfer(),
         _startupError = message;
 
   /// Pair with the host described by a QR link.
@@ -165,7 +178,7 @@ class ClientController extends ChangeNotifier {
         etaSeconds: -1,
       );
       _ensurePolling();
-      await _syncKeepAwake();
+      await _syncPlatformState();
       notifyListeners();
     } on BitfastException catch (error) {
       _lastError = error.message;
@@ -199,7 +212,7 @@ class ClientController extends ChangeNotifier {
         etaSeconds: -1,
       );
       _ensurePolling();
-      await _syncKeepAwake();
+      await _syncPlatformState();
       notifyListeners();
     } on PlatformException catch (error) {
       _lastError = error.message ?? 'The file could not be opened.';
@@ -236,10 +249,13 @@ class ClientController extends ChangeNotifier {
   void disconnect() {
     _stopPolling();
     _closeClient();
+    _releaseBackgroundService();
     _phase = PairPhase.idle;
     _hostName = null;
     _files = const <RemoteFile>[];
     _transfers.clear();
+    // Nothing is moving any more: release the screen and the notification.
+    unawaited(_syncPlatformState());
     notifyListeners();
   }
 
@@ -272,6 +288,13 @@ class ClientController extends ChangeNotifier {
     _hostName = hostName;
 
     if (phase == PairPhase.paired) {
+      // Ask once, at the moment the user is clearly about to transfer
+      // something. Without the permission the service still runs; the phone
+      // just does not show the ongoing notification (Android 13+).
+      if (!_askedForNotifications) {
+        _askedForNotifications = true;
+        unawaited(_background.requestNotificationPermission());
+      }
       final files = bridge.files(client);
       if (files.length != _files.length || !_sameFiles(files, _files)) {
         _files = files;
@@ -287,7 +310,7 @@ class ClientController extends ChangeNotifier {
     }
 
     changed = _refreshProgress() || changed;
-    unawaited(_syncKeepAwake());
+    unawaited(_syncPlatformState());
     if (changed) {
       notifyListeners();
     }
@@ -316,15 +339,64 @@ class ClientController extends ChangeNotifier {
     return changed;
   }
 
-  Future<void> _syncKeepAwake() async {
+  /// Keep a running transfer alive across the app being backgrounded.
+  ///
+  /// Two mechanisms, because the platforms differ:
+  ///
+  /// * Android runs a foreground service with an ongoing notification. That is
+  ///   what keeps the process - and with it the Rust sockets - alive while the
+  ///   screen is off, so the screen no longer has to stay on.
+  /// * Everywhere else (iOS included) there is no service from Dart, so the old
+  ///   behaviour stays: hold the screen on while bytes move. iOS additionally
+  ///   asks for its ~30 s background window in the app delegate.
+  Future<void> _syncPlatformState() async {
+    final command = _backgroundPolicy.apply(_transfers.values.toList(), _clock.elapsed);
+    if (command != null) {
+      switch (command.call) {
+        case BackgroundTransferCall.start:
+          final started = await _background.start(
+            label: command.label,
+            totalBytes: command.totalBytes,
+          );
+          if (!started) {
+            // No service on this device or in this build; the screen-on fallback
+            // takes over and we stop asking.
+            _backgroundPolicy.disable();
+          }
+          break;
+        case BackgroundTransferCall.update:
+          await _background.update(
+            transferredBytes: command.transferredBytes,
+            totalBytes: command.totalBytes,
+          );
+          break;
+        case BackgroundTransferCall.stop:
+          await _background.stop();
+          break;
+      }
+    }
+
     final active = _transfers.values.any(
-      (snapshot) => snapshot.status == TransferStatus.running || snapshot.status == TransferStatus.queued,
+      (snapshot) =>
+          snapshot.status == TransferStatus.running || snapshot.status == TransferStatus.queued,
     );
-    if (active == _keepingAwake) {
+    // With the service running the screen may sleep; without it, keep it on.
+    final wake = active && !_backgroundPolicy.serviceRunning;
+    if (wake == _keepingAwake) {
       return;
     }
-    _keepingAwake = active;
-    await _fileAccess.keepAwake(active);
+    _keepingAwake = wake;
+    await _fileAccess.keepAwake(wake);
+  }
+
+  /// Stop the service and forget its bookkeeping without waiting for a poll.
+  void _releaseBackgroundService() {
+    if (!_backgroundPolicy.serviceRunning) {
+      _backgroundPolicy.reset();
+      return;
+    }
+    _backgroundPolicy.reset();
+    unawaited(_background.stop());
   }
 
   Future<Directory> _downloadsDirectory() async {
@@ -374,6 +446,9 @@ class ClientController extends ChangeNotifier {
   void dispose() {
     _stopPolling();
     _closeClient();
+    // The service must not outlive the app's transfer list: a lingering
+    // notification with no transfers behind it is worse than none.
+    _releaseBackgroundService();
     super.dispose();
   }
 }

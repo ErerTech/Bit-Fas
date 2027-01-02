@@ -212,6 +212,14 @@ jobs:
       - name: Generate platform folders and install the Bit-Fast glue
         run: ./scripts/prepare_platforms.sh
 
+      # The Kotlin and Swift edges cannot be unit tested here. What can be
+      # checked is that the manifest, the plist and the sources this repository
+      # owns still declare everything Dart relies on - and after
+      # prepare_platforms.sh, that the generated tree holds our copies and not
+      # the flutter create defaults.
+      - name: Check the platform glue
+        run: python3 scripts/check_platform_glue.py
+
       - name: Install Dart packages
         run: flutter pub get
 
@@ -256,6 +264,25 @@ jobs:
 
       - name: Build the Android debug APK
         run: flutter build apk --debug
+
+      # The APK build compiles the Kotlin (including TransferService) for real.
+      # This checks that the service and its permissions survived manifest
+      # merging, which is the part a compile alone would not prove.
+      - name: Check the foreground service is packaged
+        shell: bash
+        run: |
+          set -o pipefail
+          merged="$(find build/app/intermediates/merged_manifests -name AndroidManifest.xml 2>/dev/null | head -1)"
+          if [ -z "$merged" ]; then
+            echo "No merged manifest: the build did not get far enough to be checked." >&2
+            exit 1
+          fi
+          echo "merged manifest: $merged"
+          grep -q 'com.bitfast.bitfast_mobile.TransferService' "$merged"
+          grep -q 'foregroundServiceType="dataSync"' "$merged"
+          grep -q 'FOREGROUND_SERVICE_DATA_SYNC' "$merged"
+          grep -q 'POST_NOTIFICATIONS' "$merged"
+          echo "::notice::TransferService and its permissions are in the merged manifest"
 
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
